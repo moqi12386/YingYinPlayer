@@ -8,6 +8,8 @@
 
 ![功能菜单](docs/screenshot-menu.png)
 
+![均衡器](docs/screenshot-equalizer.png)
+
 ## 功能特性
 
 **界面与交互**
