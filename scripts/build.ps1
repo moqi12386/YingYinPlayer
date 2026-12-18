@@ -51,6 +51,10 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed --name YingYinPlay
     --distpath dist --workpath build --specpath . src\app_qt.py
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 
+Write-Host '[3b/4] Pruning unused Qt components (QML / Quick / OpenGL / network / PDF / translations) ...'
+python scripts\prune_dist.py dist\YingYinPlayer
+if ($LASTEXITCODE -ne 0) { throw 'prune_dist.py failed' }
+
 Write-Host '[4/4] Building installer with Inno Setup 6 ...'
 $isccCandidates = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",

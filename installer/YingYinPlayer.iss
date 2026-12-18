@@ -1,6 +1,6 @@
 ﻿; 影音播放器 Inno Setup 安装脚本（按用户安装，无需管理员权限）
 #define MyAppName "影音播放器"
-#define MyAppVersion "1.3.3"
+#define MyAppVersion "1.3.4"
 #define MyAppPublisher "YingYinPlayer Contributors"
 #define MyAppExeName "影音播放器.exe"
 
@@ -10,7 +10,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.3.3.0
+VersionInfoVersion=1.3.4.0
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
 DefaultDirName={autopf}\{#MyAppName}
@@ -23,8 +23,8 @@ OutputBaseFilename=影音播放器-{#MyAppVersion}-安装包
 SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-Compression=lzma2/fast
-SolidCompression=no
+Compression=lzma2/max
+SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -43,6 +43,10 @@ Name: "fileassoc"; Description: "加入音视频文件的“打开方式”与�
 [Files]
 Source: "..\dist\YingYinPlayer\YingYinPlayer.exe"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
 Source: "..\dist\YingYinPlayer\_internal\*"; DestDir: "{app}\_internal"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; 升级时清掉旧版本残留的 Qt 组件，避免无用文件堆积
+Type: filesandordirs; Name: "{app}\_internal\PySide6"
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
