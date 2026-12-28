@@ -238,7 +238,7 @@ ACCENT_CHOICES = [
     ('green', '绿色', '#107c10'),
     ('pink', '粉色', '#e3008c'),
 ]
-APP_VERSION = '2.1.4'
+APP_VERSION = '2.1.5'
 GITHUB_URL = 'https://github.com/moqi12386/YingYinPlayer'
 
 
@@ -820,6 +820,7 @@ class ThumbProvider(QObject):
         self._urgent = None       # (path, sec)，sec < 0 表示只预加载文件
         self._prefetch = []       # 预取队列 [(path, sec), ...]
         self._queued = set()
+        self._current = None      # 正在生成的任务
         self._stop = False
         self._mpv = None
         self._proc = None
@@ -830,8 +831,15 @@ class ThumbProvider(QObject):
 
     def request(self, path, sec):
         """紧急请求：鼠标当前指向的整秒；清空旧的预取队列。"""
+        key = (path, int(sec))
         with self._cv:
-            self._urgent = (path, int(sec))
+            if self._current == key:
+                # 正好在生成这一秒（可能来自预取），别打断，等它出图直接命中
+                self._urgent = None
+                self._prefetch.clear()
+                self._queued.clear()
+                return
+            self._urgent = key
             self._prefetch.clear()
             self._queued.clear()
             self._cv.notify()
@@ -875,7 +883,7 @@ class ThumbProvider(QObject):
         # 截图前先缩放裁切到 352x198（预览框 2 倍分辨率）：PNG 编解码快、4K 源也不卡
         vf = 'lavfi=[scale=352:198:force_original_aspect_ratio=increase,crop=352:198]'
         args = [exe, '--no-config', '--idle=yes', '--pause=yes', '--ao=null', '--vo=null',
-                '--no-sub', '--no-osc', '--hwdec=no', '--force-window=no',
+                '--no-sub', '--no-osc', '--hwdec=auto-safe', '--force-window=no',
                 '--vf=' + vf, '--screenshot-format=png', '--input-ipc-server=' + pipe]
         try:
             flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -920,10 +928,14 @@ class ThumbProvider(QObject):
                 else:
                     req = self._prefetch.pop(0)
                     self._queued.discard(req)
+                self._current = req
             try:
                 self._make(req[0], req[1])
             except Exception:
                 pass
+            finally:
+                with self._cv:
+                    self._current = None
         self._kill_mpv()
 
     def _make(self, path, sec):
@@ -934,14 +946,16 @@ class ThumbProvider(QObject):
             return
         if self._loaded != path:
             self._loaded = ''
+            want = os.path.normcase(os.path.normpath(path))
             m.cmd('loadfile', path, 'replace')
-            end = time.time() + 4.0
+            end = time.time() + 10.0
             ok = False
             while time.time() < end:
                 if self._has_urgent():
                     return
                 try:
-                    if m.get('path') == path and m.get('duration'):
+                    cur = m.get('path')
+                    if cur and os.path.normcase(os.path.normpath(cur)) == want and m.get('duration'):
                         ok = True
                         break
                 except Exception:
@@ -954,23 +968,23 @@ class ThumbProvider(QObject):
             return
         m.cmd('set_property', 'pause', 'yes')
         m.cmd('seek', str(sec), 'absolute', 'exact')
-        end = time.time() + 1.2
+        # 关键：mpv 的 time-pos 在 seek 刚开始就会跳到目标值，并不代表解码/渲染完成；
+        # 必须等 seeking 属性变回 False（seek 落位），否则 vo=null 下截图拿到的是上一帧
+        end = time.time() + 6.0
         while time.time() < end:
             if self._has_urgent():
                 return
             try:
-                tp = m.get('time-pos')
-                if tp is not None and abs(float(tp) - sec) < 0.15:
+                if not m.get('seeking'):
                     break
             except Exception:
                 pass
             time.sleep(0.003)
         if self._has_urgent():
             return
-        # 关键：vo=null 且暂停时，seek 后不会自动重绘，直接截图会拿到上一帧；
-        # 必须 redraw 触发渲染，并等一小会儿让滤镜链输出完成，否则缩略图与时间对不上
+        # 再 redraw 强制输出当前帧，等滤镜链把 352x198 画面写出来后再截图
         m.cmd('redraw')
-        time.sleep(0.038)
+        time.sleep(0.025)
         if self._has_urgent():
             return
         try:
