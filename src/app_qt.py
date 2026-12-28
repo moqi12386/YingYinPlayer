@@ -238,7 +238,7 @@ ACCENT_CHOICES = [
     ('green', '绿色', '#107c10'),
     ('pink', '粉色', '#e3008c'),
 ]
-APP_VERSION = '2.1.3'
+APP_VERSION = '2.1.4'
 GITHUB_URL = 'https://github.com/moqi12386/YingYinPlayer'
 
 
@@ -960,11 +960,17 @@ class ThumbProvider(QObject):
                 return
             try:
                 tp = m.get('time-pos')
-                if tp is not None and abs(float(tp) - sec) < 0.35:
+                if tp is not None and abs(float(tp) - sec) < 0.15:
                     break
             except Exception:
                 pass
             time.sleep(0.003)
+        if self._has_urgent():
+            return
+        # 关键：vo=null 且暂停时，seek 后不会自动重绘，直接截图会拿到上一帧；
+        # 必须 redraw 触发渲染，并等一小会儿让滤镜链输出完成，否则缩略图与时间对不上
+        m.cmd('redraw')
+        time.sleep(0.038)
         if self._has_urgent():
             return
         try:
