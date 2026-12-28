@@ -1,6 +1,6 @@
 ﻿; 影音播放器 Inno Setup 安装脚本（按用户安装，无需管理员权限）
 #define MyAppName "影音播放器"
-#define MyAppVersion "2.1.1"
+#define MyAppVersion "2.1.2"
 #define MyAppPublisher "YingYinPlayer Contributors"
 #define MyAppExeName "影音播放器.exe"
 
@@ -10,7 +10,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=2.1.1.0
+VersionInfoVersion=2.1.2.0
 VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
 DefaultDirName={autopf}\{#MyAppName}

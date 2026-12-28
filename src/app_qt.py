@@ -24,7 +24,7 @@ import urllib.parse
 from datetime import datetime
 from string import Template
 
-from PySide6.QtCore import (Qt, QTimer, Signal, QRectF, QPointF, QPoint, QSize, QByteArray, QEvent, QUrl)
+from PySide6.QtCore import (Qt, QTimer, Signal, QRectF, QPointF, QPoint, QSize, QByteArray, QEvent, QUrl, QObject)
 from PySide6.QtGui import (QPainter, QColor, QBrush, QLinearGradient, QPen, QPainterPath,
                            QShortcut, QKeySequence, QFont, QFontMetrics, QIcon, QPixmap, QDesktopServices,
                            QCursor)
@@ -67,6 +67,7 @@ REC_DIR = os.path.join(_videos_dir(), '影音播放器录制')
 WL_DIR = os.path.join(CFG_DIR, 'watch_later')
 MENU_ARROW = os.path.join(CFG_DIR, 'menu_arrow.png')
 SHADER_DIR = os.path.join(CFG_DIR, 'shaders')
+THUMB_DIR = os.path.join(CFG_DIR, 'thumbs')
 SUB_DIR = os.path.join(CFG_DIR, 'subtitles')
 
 # ============================================================ 主题 / 外观风格
@@ -237,7 +238,7 @@ ACCENT_CHOICES = [
     ('green', '绿色', '#107c10'),
     ('pink', '粉色', '#e3008c'),
 ]
-APP_VERSION = '2.1.1'
+APP_VERSION = '2.1.2'
 GITHUB_URL = 'https://github.com/moqi12386/YingYinPlayer'
 
 
@@ -805,8 +806,204 @@ class ElidedLabel(QLabel):
         p.end()
 
 
+class ThumbProvider(QObject):
+    """后台缩略图生成：用独立的 mpv 进程按整秒 seek + 截图 PNG，不影响主播放。"""
+    ready = Signal(str, int, str)  # (media_path, second, png_path)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cv = threading.Condition()
+        self._pending = None
+        self._stop = False
+        self._mpv = None
+        self._proc = None
+        self._loaded = ''
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def request(self, path, sec):
+        with self._cv:
+            self._pending = (path, int(sec))
+            self._cv.notify()
+
+    def stop(self):
+        with self._cv:
+            self._stop = True
+            self._pending = None
+            self._cv.notify()
+
+    def _has_pending(self):
+        with self._cv:
+            return self._stop or self._pending is not None
+
+    def _ensure_mpv(self):
+        if self._proc is not None and self._proc.poll() is None and self._mpv is not None:
+            return self._mpv
+        exe = find_mpv()
+        if not exe:
+            return None
+        pipe = r'\\.\pipe\yingyin_thumb_%d' % os.getpid()
+        args = [exe, '--no-config', '--idle=yes', '--pause=yes', '--ao=null', '--vo=null',
+                '--no-sub', '--no-osc', '--hwdec=no', '--force-window=no',
+                '--screenshot-format=png', '--input-ipc-server=' + pipe]
+        try:
+            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                          creationflags=flags)
+        except Exception:
+            self._proc = None
+            return None
+        m = MPV(pipe)
+        if not m.connect(6):
+            self._kill_mpv()
+            return None
+        self._mpv = m
+        self._loaded = ''
+        return m
+
+    def _kill_mpv(self):
+        try:
+            if self._mpv is not None:
+                self._mpv.close()
+        except Exception:
+            pass
+        self._mpv = None
+        try:
+            if self._proc is not None and self._proc.poll() is None:
+                self._proc.terminate()
+        except Exception:
+            pass
+        self._proc = None
+        self._loaded = ''
+
+    def _run(self):
+        while True:
+            with self._cv:
+                while self._pending is None and not self._stop:
+                    self._cv.wait(0.25)
+                if self._stop:
+                    break
+                req = self._pending
+                self._pending = None
+            try:
+                self._make(req[0], req[1])
+            except Exception:
+                pass
+        self._kill_mpv()
+
+    def _make(self, path, sec):
+        if not path or not os.path.isfile(path):
+            return
+        m = self._ensure_mpv()
+        if m is None:
+            return
+        if self._loaded != path:
+            self._loaded = ''
+            m.cmd('loadfile', path, 'replace')
+            end = time.time() + 4.0
+            ok = False
+            while time.time() < end:
+                if self._has_pending():
+                    return
+                try:
+                    if m.get('path') == path and m.get('duration'):
+                        ok = True
+                        break
+                except Exception:
+                    pass
+                time.sleep(0.03)
+            if not ok:
+                return
+            self._loaded = path
+        if self._has_pending():
+            return
+        m.cmd('set_property', 'pause', 'yes')
+        m.cmd('seek', str(sec), 'absolute', 'exact')
+        end = time.time() + 1.5
+        while time.time() < end:
+            if self._has_pending():
+                return
+            try:
+                tp = m.get('time-pos')
+                if tp is not None and abs(float(tp) - sec) < 0.35:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.008)
+        if self._has_pending():
+            return
+        try:
+            os.makedirs(THUMB_DIR, exist_ok=True)
+        except Exception:
+            return
+        out = os.path.join(THUMB_DIR, 'thumb_%d.png' % (int(sec) % 2))
+        try:
+            if os.path.isfile(out):
+                os.remove(out)
+        except Exception:
+            pass
+        m.cmd('screenshot-to-file', out, 'video')
+        if os.path.isfile(out):
+            self.ready.emit(path, int(sec), out)
+
+
+class SeekPreviewPopup(QWidget):
+    """进度条上方的时间点缩略图预览：16:9 缩略图 + 底部时间标签。"""
+    W = 176
+    TH = 99
+    BH = 22
+
+    def __init__(self, parent=None):
+        super().__init__(None, Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setFixedSize(self.W, self.TH + self.BH)
+        self._pix = None
+        self._text = '00:00'
+
+    def set_time(self, sec):
+        self._text = fmt_time(sec)
+        self.update()
+
+    def set_pixmap(self, pm):
+        self._pix = pm
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(0.5, 0.5, self.W - 1.0, self.height() - 1.0)
+        path = QPainterPath()
+        path.addRoundedRect(r, 8, 8)
+        p.setClipPath(path)
+        p.fillRect(self.rect(), QColor(22, 22, 22, 242))
+        if self._pix is not None and not self._pix.isNull():
+            p.drawPixmap(QRectF(0, 0, self.W, self.TH), self._pix, QRectF(self._pix.rect()))
+        else:
+            p.setPen(QColor(210, 210, 210, 150))
+            f = QFont(self.font())
+            f.setPixelSize(11)
+            p.setFont(f)
+            p.drawText(QRectF(0, 0, self.W, self.TH), Qt.AlignCenter, '预览加载中…')
+        p.fillRect(QRectF(0, self.TH, self.W, self.BH), QColor(22, 22, 22, 242))
+        p.setPen(QColor('#ffffff'))
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setWeight(QFont.Weight.DemiBold)
+        p.setFont(f)
+        p.drawText(QRectF(0, self.TH, self.W, self.BH), Qt.AlignCenter, self._text)
+        p.setClipping(False)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QColor(255, 255, 255, 46))
+        p.drawRoundedRect(r, 8, 8)
+        p.end()
+
+
 class SeekBar(QWidget):
     seekRequested = Signal(float)  # 0..1
+    previewRequested = Signal(float, QPoint)  # 秒, 屏幕坐标锚点
+    previewHidden = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -818,6 +1015,15 @@ class SeekBar(QWidget):
         self.hover = False
         self.hover_x = None
         self.setCursor(Qt.PointingHandCursor)
+
+    def _emit_preview(self):
+        if self.duration <= 0:
+            return
+        hx = self.hover_x if self.hover_x is not None else 0.0
+        frac = self.percent if self.dragging else self._frac(hx)
+        sec = int(max(0, min(self.duration, frac * self.duration)))
+        g = self.mapToGlobal(QPoint(int(hx), 0))
+        self.previewRequested.emit(float(sec), g)
 
     def set_percent(self, p):
         if self.dragging:
@@ -849,6 +1055,7 @@ class SeekBar(QWidget):
             self.percent = self._frac(e.position().x())
             self.hover_x = e.position().x()
             self.update()
+            self._emit_preview()
 
     def mouseMoveEvent(self, e):
         self.hover = True
@@ -856,6 +1063,7 @@ class SeekBar(QWidget):
         if self.dragging:
             self.percent = self._frac(e.position().x())
         self.update()
+        self._emit_preview()
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.LeftButton and self.dragging:
@@ -864,11 +1072,15 @@ class SeekBar(QWidget):
             self.percent = f
             self.seekRequested.emit(f)
             self.update()
+            self.previewHidden.emit()
+        elif e.button() == Qt.RightButton:
+            pass
 
     def leaveEvent(self, e):
         self.hover = False
         self.hover_x = None
         self.update()
+        self.previewHidden.emit()
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -901,22 +1113,6 @@ class SeekBar(QWidget):
             p.setBrush(QColor(th('knob')))
             p.drawEllipse(QPointF(kx, cy), 5.5, 5.5)
 
-            if self.duration > 0 and self.hover_x is not None:
-                frac = self.percent if self.dragging else self._frac(self.hover_x)
-                label = fmt_time(frac * self.duration)
-                f = QFont(self.font())
-                f.setPixelSize(11)
-                f.setWeight(QFont.Weight.DemiBold)
-                fm = QFontMetrics(f)
-                tw = fm.horizontalAdvance(label) + 16
-                px = max(2.0, min(w - tw - 2.0, self.hover_x - tw / 2.0))
-                pill = QRectF(px, 1, tw, 20)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor(th('card')))
-                p.drawRoundedRect(pill, 7, 7)
-                p.setPen(QColor(th('text')))
-                p.setFont(f)
-                p.drawText(pill, Qt.AlignCenter, label)
         p.end()
 
 
@@ -2252,7 +2448,16 @@ class PlayerWindow(FluentWindow):
         bv.setSpacing(0)
         self.seek = SeekBar()
         self.seek.seekRequested.connect(self.on_seek)
+        self.seek.previewRequested.connect(self._on_seek_preview)
+        self.seek.previewHidden.connect(self._hide_seek_preview)
         bv.addWidget(self.seek)
+        self._seek_preview = SeekPreviewPopup(self)
+        self._thumb_cache = {}
+        self._thumb_keys = []
+        self._preview_sec = None
+        self._preview_path = ''
+        self._thumb_provider = ThumbProvider(self)
+        self._thumb_provider.ready.connect(self._on_thumb_ready, Qt.QueuedConnection)
 
         row = QHBoxLayout()
         row.setSpacing(2)
@@ -3347,6 +3552,80 @@ class PlayerWindow(FluentWindow):
         dur = self._last.get('dur')
         if self.mpv and dur:
             self._cmd('seek', dur * frac, 'absolute')
+
+    # -------------------------- 进度条逐秒缩略图预览 --------------------------
+    def _seek_media_path(self):
+        p = self._last.get('path') or self._prop('path', '') or ''
+        if p and not is_url(p) and os.path.isfile(p):
+            return p
+        return ''
+
+    def _cover_pixmap(self, pm, w, h):
+        scaled = pm.scaled(w, h, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        x = max(0, (scaled.width() - w) // 2)
+        y = max(0, (scaled.height() - h) // 2)
+        return scaled.copy(x, y, w, h)
+
+    def _on_seek_preview(self, sec, gpos):
+        try:
+            pop = self._seek_preview
+            dur = self.seek.duration or self._last.get('dur') or 0
+            if dur <= 0:
+                self._hide_seek_preview()
+                return
+            sec = int(max(0, min(dur, sec)))
+            path = self._seek_media_path()
+            pop.set_time(sec)
+            key = (path, sec)
+            pm = self._thumb_cache.get(key)
+            if pm is not None:
+                pop.set_pixmap(pm)
+            else:
+                pop.set_pixmap(None)
+                if path:
+                    self._thumb_provider.request(path, sec)
+            self._preview_sec = sec
+            self._preview_path = path
+            scr = QApplication.screenAt(gpos) or QApplication.primaryScreen()
+            g = scr.availableGeometry()
+            w, h = pop.width(), pop.height()
+            x = gpos.x() - w // 2
+            x = max(g.left() + 4, min(x, g.right() - w - 4))
+            bar_top = self.seek.mapToGlobal(QPoint(0, 0)).y()
+            y = bar_top - h - 8
+            if y < g.top() + 4:
+                y = bar_top + 8
+            pop.move(int(x), int(y))
+            if not pop.isVisible():
+                pop.show()
+            pop.raise_()
+        except Exception:
+            pass
+
+    def _hide_seek_preview(self):
+        self._preview_sec = None
+        try:
+            self._seek_preview.hide()
+        except Exception:
+            pass
+
+    def _on_thumb_ready(self, path, sec, file):
+        try:
+            pm = QPixmap(file)
+            if pm.isNull():
+                return
+            pm = self._cover_pixmap(pm, self._seek_preview.W, self._seek_preview.TH)
+            key = (path, int(sec))
+            self._thumb_cache[key] = pm
+            self._thumb_keys.append(key)
+            while len(self._thumb_keys) > 80:
+                old = self._thumb_keys.pop(0)
+                self._thumb_cache.pop(old, None)
+            if (self._preview_sec == int(sec) and self._preview_path == path
+                    and self._seek_preview.isVisible()):
+                self._seek_preview.set_pixmap(pm)
+        except Exception:
+            pass
 
     def seek_delta(self, d):
         self._cmd('seek', d, 'relative')
@@ -4642,6 +4921,11 @@ class PlayerWindow(FluentWindow):
             self._recording = False
         self._closing = True
         self.worker_running = False
+        try:
+            self._hide_seek_preview()
+            self._thumb_provider.stop()
+        except Exception:
+            pass
         try:
             if self.mpv:
                 self.mpv.cmd('quit')
