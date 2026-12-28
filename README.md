@@ -6,15 +6,17 @@
 
 ![主界面](docs/screenshot-main.png)
 
-![功能菜单](docs/screenshot-menu.png)
+![设置面板（视频自动缩小到左侧继续播放）](docs/screenshot-settings.png)
 
-![均衡器](docs/screenshot-equalizer.png)
+![功能菜单](docs/screenshot-menu.png)
 
 ## 功能特性
 
 **界面与交互**
-- **Windows 11 Fluent 风格界面**（基于开源库 [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)）：Fluent 标题栏与窗口按钮、WinUI 圆角菜单、Fluent 滑块/按钮等控件，矢量自绘图标，全中文
-- 外观主题：**跟随 Windows 系统 / 浅色 / 深色**，标题栏 ☀ 按钮一键切换深/浅色，「更多 → 外观主题」中选择并自动记住
+- **Windows 11 设置风格界面**（基于开源库 [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)）：左侧图标导航（播放 / 设置）+ 圆角设置卡片 + 云母（Mica）背景，Fluent 标题栏、WinUI 圆角菜单、Fluent 滑块/按钮，矢量自绘图标，全中文
+- **内嵌设置面板**：右侧打开设置时，**正在播放的视频自动缩小到左侧继续渲染**，切回“播放”即恢复全尺寸
+- 外观主题：**跟随 Windows 系统 / 浅色 / 深色**；**强调色**可选跟随系统或橙 / 蓝 / 紫 / 绿 / 粉（开关、进度条、选中条同步变色）；支持 **云母（Mica）背景**；标题栏「主题」按钮可一键切换
+- **自定义背景图片**：可选任意 PNG / JPG / WEBP 等图片作为**全局背景**（铺满标题栏、导航、播放列表与底栏），提供无 / 浅 / 中 / 深 4 档遮罩，自动深色压暗、浅色提亮保证文字清晰
 - 全屏底部控制栏自动隐藏：鼠标静止约 2.5 秒后隐藏、画面铺满屏幕，移动 / 点击 / 滚轮立即唤出
 - 视频区鼠标手势：左键单击暂停 / 双击全屏 / 右键主菜单 / 滚轮音量 ±5 / 中键静音
 - 底栏与“更多”菜单；菜单自动避让屏幕边缘，子菜单不截断

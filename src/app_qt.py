@@ -40,7 +40,11 @@ from mpvipc import MPV
 from qfluentwidgets import (FluentWindow, FluentIcon, TransparentToolButton, TransparentPushButton,
                             PrimaryToolButton, RoundMenu, Action, Slider as FluentSlider,
                             Theme as FluentTheme, setTheme as set_fluent_theme,
-                            isDarkTheme, qconfig as fluent_config)
+                            isDarkTheme, qconfig as fluent_config,
+                            SettingCardGroup, ComboBoxSettingCard, SwitchSettingCard,
+                            PushSettingCard, OptionsConfigItem, OptionsValidator,
+                            ScrollArea, setThemeColor, themeColor, NavigationItemPosition,
+                            TitleLabel)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 APP_NAME = '影音播放器'
@@ -194,8 +198,18 @@ def set_theme(key):
 
 
 def _fluent_theme_dict():
-    """自绘控件使用的配色：跟随 QFluentWidgets 当前浅色/深色主题。"""
-    return THEMES['win11_dark' if isDarkTheme() else 'win11_light']
+    """自绘控件使用的配色：跟随 QFluentWidgets 浅/深色主题与当前强调色。"""
+    base = dict(THEMES['win11_dark' if isDarkTheme() else 'win11_light'])
+    try:
+        ac = themeColor()
+        if ac is not None and ac.isValid():
+            base['accent'] = ac.name()
+            base['accent_text'] = ac.name()
+            base['accent_hover'] = ac.lighter(112).name()
+            base['accent_pressed'] = ac.darker(114).name()
+    except Exception:
+        pass
+    return base
 
 
 def th(key):
@@ -210,6 +224,40 @@ def theme_tokens():
 
 
 FLUENT_THEME_CHOICES = [('auto', '跟随 Windows 系统'), ('light', '浅色'), ('dark', '深色')]
+
+# 背景图片遮罩档位：0 无 / 1 浅 / 2 中 / 3 深
+BG_SCRIM_CHOICES = [(0, '无遮罩'), (1, '浅'), (2, '中'), (3, '深')]
+
+# 强调色：auto = 跟随 Windows 系统强调色
+ACCENT_CHOICES = [
+    ('auto', '跟随系统', ''),
+    ('orange', '橙色', '#f7630c'),
+    ('blue', '蓝色', '#0078d4'),
+    ('purple', '紫色', '#8764b8'),
+    ('green', '绿色', '#107c10'),
+    ('pink', '粉色', '#e3008c'),
+]
+APP_VERSION = '2.1.0'
+GITHUB_URL = 'https://github.com/moqi12386/YingYinPlayer'
+
+
+def system_accent_hex():
+    """读取 Windows 系统强调色（DWM AccentColor，COLORREF 0xAABBGGRR）。"""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\DWM') as k:
+            v = int(winreg.QueryValueEx(k, 'AccentColor')[0])
+        r, g, b = v & 0xFF, (v >> 8) & 0xFF, (v >> 16) & 0xFF
+        return '#%02x%02x%02x' % (r, g, b)
+    except Exception:
+        return '#0078d4'
+
+
+def accent_hex(key):
+    for k, _label, h in ACCENT_CHOICES:
+        if k == key:
+            return h if h else system_accent_hex()
+    return system_accent_hex()
 
 
 def make_app_icon():
@@ -1934,18 +1982,75 @@ class EdgeGrip(QWidget):
             e.accept()
 
 
+class BackgroundPage(QWidget):
+    """主页面容器：可选绘制自定义背景图片（等比铺满裁切 + 主题遮罩），未设置时透明。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._path = ''
+        self._scrim = 2
+        self._src = None
+        self._scaled = None
+        self._sig = None
+
+    def set_background(self, path, scrim=2):
+        self._path = path or ''
+        self._scrim = max(0, min(3, int(scrim)))
+        self._src = None
+        self._scaled = None
+        self._sig = None
+        self.update()
+
+    def _ensure_scaled(self, w, h, dark, scrim):
+        sig = (w, h, dark, scrim)
+        if self._scaled is not None and self._sig == sig:
+            return self._scaled
+        if self._src is None:
+            pm = QPixmap(self._path) if (self._path and os.path.isfile(self._path)) else QPixmap()
+            self._src = pm if not pm.isNull() else None
+        if self._src is None:
+            return None
+        pw, ph = self._src.width(), self._src.height()
+        if pw < 1 or ph < 1:
+            return None
+        scale = max(w / float(pw), h / float(ph))
+        sw, sh = max(1, int(round(pw * scale))), max(1, int(round(ph * scale)))
+        scaled = self._src.scaled(sw, sh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self._scaled, self._sig = scaled, sig
+        return scaled
+
+    def paintEvent(self, e):
+        if not self._path:
+            return
+        w, h = self.width(), self.height()
+        if w < 2 or h < 2:
+            return
+        dark = isDarkTheme()
+        pm = self._ensure_scaled(w, h, dark, self._scrim)
+        if pm is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        ox = (pm.width() - w) // 2
+        oy = (pm.height() - h) // 2
+        p.drawPixmap(0, 0, pm, ox, oy, w, h)
+        # 主题遮罩：深色压暗、浅色提亮，保证文字与图标可读
+        a_dark = (0, 60, 105, 160)[self._scrim]
+        a_light = (0, 75, 125, 185)[self._scrim]
+        p.fillRect(self.rect(), QColor(0, 0, 0, a_dark) if dark else QColor(255, 255, 255, a_light))
+        p.end()
+
+
 # ============================================================ 主窗口
 class PlayerWindow(FluentWindow):
     stateChanged = Signal(dict)
 
     def __init__(self, initial_files=None):
         super().__init__()
-        # 关闭 Mica 云母背景：本机切换深浅主题时 DWM 背景不跟随，改用 Fluent 自带纯色背景更稳定
-        self.setMicaEffectEnabled(False)
         self.setObjectName('mainwin')
         self.setWindowTitle(APP_NAME)
-        self.resize(1240, 790)
-        self.setMinimumSize(900, 580)
+        self.resize(1280, 810)
+        self.setMinimumSize(1000, 620)
         self.setAcceptDrops(True)
         self._pl_was_visible = True
 
@@ -1982,6 +2087,14 @@ class PlayerWindow(FluentWindow):
         self._eof_prev = False
         self._pending_files = list(initial_files or [])
         self._theme_key = 'auto'
+        self._accent_key = 'auto'
+        self._mica_on = True
+        self._bg_path = ''
+        self._bg_scrim = 2
+        self._wbg_src = None
+        self._wbg_scaled = None
+        self._wbg_sig = None
+        self._syncing_settings = False
         set_fluent_theme(FluentTheme.AUTO, save=False)
         try:
             fluent_config.themeChanged.connect(self._on_theme_changed)
@@ -2014,7 +2127,7 @@ class PlayerWindow(FluentWindow):
 
     # -------------------------- UI --------------------------
     def _build_ui(self):
-        page = QWidget()
+        page = BackgroundPage()
         page.setObjectName('playerPage')
         page.setAttribute(Qt.WA_StyledBackground, True)
         self.page = page
@@ -2037,9 +2150,9 @@ class PlayerWindow(FluentWindow):
         self.rec_lbl.setObjectName('reclabel')
         self.rec_lbl.setVisible(False)
         tb.hBoxLayout.insertWidget(5, self.rec_lbl, 0, Qt.AlignVCenter)
-        self.btn_theme = TransparentToolButton(FluentIcon.CONSTRACT, tb)
-        self.btn_theme.setToolTip('切换浅色 / 深色主题')
-        self.btn_theme.clicked.connect(self._toggle_light_dark)
+        self.btn_theme = TransparentPushButton(FluentIcon.CONSTRACT, '主题', tb)
+        self.btn_theme.setToolTip('切换主题：浅色 / 深色 / 跟随系统')
+        self.btn_theme.clicked.connect(self.show_theme_menu)
         tb.hBoxLayout.insertWidget(6, self.btn_theme, 0, Qt.AlignVCenter)
 
         # ---- 主体 ----
@@ -2116,6 +2229,12 @@ class PlayerWindow(FluentWindow):
         self.pl_empty.setWordWrap(True)
         plv.addWidget(self.pl_empty, 1)
         bl.addWidget(self.pl_panel)
+
+        # 设置面板（默认隐藏；打开后占右侧，视频区自动缩小到左侧）
+        self.settings_panel = self._build_settings_panel()
+        self.settings_panel.setVisible(False)
+        bl.addWidget(self.settings_panel)
+
         v.addWidget(body, 1)
 
         # ---- 底栏 ----
@@ -2198,11 +2317,293 @@ class PlayerWindow(FluentWindow):
         bv.addLayout(row)
         v.addWidget(bottom)
 
-        # ---- 注册为唯一页面，隐藏左侧导航（纯播放器界面） ----
+        # ---- 播放页：左侧 Win11 风格导航 + 内嵌设置面板 ----
+        self._apply_accent(self._accent_key, persist=False)
         self.addSubInterface(page, FluentIcon.PLAY, '播放', isTransparent=True)
-        self.navigationInterface.hide()
+        self.navigationInterface.addItem(
+            'settings', FluentIcon.SETTING, '设置', onClick=self.open_settings,
+            selectable=True, position=NavigationItemPosition.BOTTOM, tooltip='设置')
+        nav = self.navigationInterface
+        nav.setExpandWidth(190)
+        nav.setMinimumExpandWidth(820)
+        nav.setCollapsible(True)
+        nav.setMenuButtonVisible(False)
+        nav.setReturnButtonVisible(False)
+        nav.expand(useAni=False)
+        try:
+            # 隐藏菜单按钮后，给导航项让出标题栏高度，避免压到标题栏上
+            nav.panel.vBoxLayout.setContentsMargins(0, 52, 0, 10)
+        except Exception:
+            pass
+        self._sync_mica()
         self._apply_style()
         self._apply_loop_ui()
+
+    # -------------------------- 设置面板（叠在播放页右侧，视频自动缩小到左侧） --------------------------
+    def _fit_settings_width(self):
+        try:
+            w = int(max(400, min(560, self.page.width() * 0.44)))
+            if self.settings_panel.width() != w:
+                self.settings_panel.setFixedWidth(w)
+        except Exception:
+            pass
+
+    def open_settings(self):
+        if self._fullscreen:
+            self.exit_fullscreen()
+        self._pl_was_visible = self.pl_panel.isVisible()
+        self.pl_panel.setVisible(False)
+        self._fit_settings_width()
+        self.settings_panel.setVisible(True)
+        try:
+            self.navigationInterface.setCurrentItem('settings')
+        except Exception:
+            pass
+        try:
+            self.settings_scroll.verticalScrollBar().setValue(0)
+        except Exception:
+            pass
+        QTimer.singleShot(0, self._sync_native_view)
+        QTimer.singleShot(180, self._sync_native_view)
+
+    def close_settings(self):
+        if not hasattr(self, 'settings_panel') or not self.settings_panel.isVisible():
+            return
+        self.settings_panel.setVisible(False)
+        self.pl_panel.setVisible(self._pl_was_visible)
+        QTimer.singleShot(0, self._sync_native_view)
+        QTimer.singleShot(180, self._sync_native_view)
+
+    def switchTo(self, interface, save=True):
+        if interface is getattr(self, 'page', None):
+            self.close_settings()
+        try:
+            return super().switchTo(interface, save)
+        except TypeError:
+            return super().switchTo(interface)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        try:
+            if self.settings_panel.isVisible():
+                self._fit_settings_width()
+        except Exception:
+            pass
+
+    # -------------------------- 设置面板构建 --------------------------
+    def _opt(self, name, default, options):
+        return OptionsConfigItem('yingyin', name, default, OptionsValidator(list(options)))
+
+    def _build_settings_panel(self):
+        page = QFrame()
+        page.setObjectName('settingsPanel')
+        page.setAttribute(Qt.WA_StyledBackground, True)
+
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        scroll = ScrollArea(page)
+        self.settings_scroll = scroll
+        scroll.setObjectName('settingsScroll')
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet('QScrollArea{background: transparent; border: none;}')
+        outer.addWidget(scroll)
+
+        content = QWidget()
+        content.setObjectName('settingsContent')
+        content.setAttribute(Qt.WA_StyledBackground, True)
+        content.setStyleSheet('#settingsContent{background: transparent;}')
+        scroll.setWidget(content)
+
+        root = QVBoxLayout(content)
+        root.setContentsMargins(24, 18, 24, 26)
+        root.setSpacing(0)
+
+        title = TitleLabel('设置', content)
+        title.setStyleSheet('font-size: 26px; font-weight: 600;')
+        root.addWidget(title, 0, Qt.AlignLeft)
+        root.addSpacing(12)
+
+        # ---- 外观 ----
+        g_appear = SettingCardGroup('外观', content)
+
+        self.opt_theme = self._opt('settings_theme', self._theme_key, [k for k, _ in FLUENT_THEME_CHOICES])
+        self.card_theme = ComboBoxSettingCard(
+            self.opt_theme, FluentIcon.BRIGHTNESS, '主题',
+            '浅色 / 深色 / 跟随系统',
+            texts=[t for _, t in FLUENT_THEME_CHOICES], parent=g_appear)
+        self.opt_theme.valueChanged.connect(self._on_card_theme)
+
+        self.opt_accent = self._opt('settings_accent', 'auto', [k for k, _, _ in ACCENT_CHOICES])
+        self.card_accent = ComboBoxSettingCard(
+            self.opt_accent, FluentIcon.PALETTE, '强调色',
+            '开关、选中条与按钮的主色',
+            texts=[t for _, t, _ in ACCENT_CHOICES], parent=g_appear)
+        self.opt_accent.valueChanged.connect(self._on_card_accent)
+
+        self.card_mica = SwitchSettingCard(
+            FluentIcon.BACKGROUND_FILL, '云母（Mica）背景',
+            '透出桌面壁纸的模糊背景（Win11）', parent=g_appear)
+        self.card_mica.checkedChanged.connect(self._on_card_mica)
+
+        self.card_bg = PushSettingCard(
+            '选择图片', FluentIcon.PHOTO, '背景图片',
+            self._bg_desc(), parent=g_appear)
+        self.card_bg.clicked.connect(self.choose_background)
+
+        self.card_bg_clear = PushSettingCard(
+            '清除', FluentIcon.BRUSH, '移除背景图片',
+            '恢复纯色 / 云母背景', parent=g_appear)
+        self.card_bg_clear.clicked.connect(self.clear_background)
+
+        self.opt_scrim = self._opt('settings_scrim', int(self._bg_scrim), [lv for lv, _ in BG_SCRIM_CHOICES])
+        self.card_scrim = ComboBoxSettingCard(
+            self.opt_scrim, FluentIcon.TILES, '背景遮罩',
+            '加深遮罩，文字更清晰',
+            texts=[n for _, n in BG_SCRIM_CHOICES], parent=g_appear)
+        self.opt_scrim.valueChanged.connect(self._on_card_scrim)
+
+        for c in (self.card_theme, self.card_accent, self.card_mica, self.card_bg,
+                  self.card_bg_clear, self.card_scrim):
+            g_appear.addSettingCard(c)
+
+        # ---- 播放 ----
+        g_play = SettingCardGroup('播放', content)
+
+        self.card_hwdec = SwitchSettingCard(
+            FluentIcon.SPEED_HIGH, '硬件解码',
+            'GPU 硬解，关闭改用软解', parent=g_play)
+        self.card_hwdec.checkedChanged.connect(self._on_card_hwdec)
+
+        self.card_eq = PushSettingCard(
+            '打开', FluentIcon.MUSIC, '音频均衡器', '10 段图形均衡器，实时生效', parent=g_play)
+        self.card_eq.clicked.connect(self._safe_open_eq)
+
+        self.card_keys = PushSettingCard(
+            '查看', FluentIcon.COMMAND_PROMPT, '快捷键说明', '全部键盘快捷键与手势', parent=g_play)
+        self.card_keys.clicked.connect(self.show_shortcuts)
+
+        for c in (self.card_hwdec, self.card_eq, self.card_keys):
+            g_play.addSettingCard(c)
+
+        # ---- 关于 ----
+        g_about = SettingCardGroup('关于', content)
+        self.card_about = PushSettingCard(
+            'GitHub', FluentIcon.GITHUB, '%s %s' % (APP_NAME, APP_VERSION),
+            'mpv 内核 · GPL-3.0 开源许可', parent=g_about)
+        self.card_about.clicked.connect(self.open_github)
+        g_about.addSettingCard(self.card_about)
+
+        for g in (g_appear, g_play, g_about):
+            g.setParent(content)
+            root.addWidget(g)
+            root.addSpacing(8)
+        root.addStretch(1)
+
+        # 卡片内容随当前状态初始化
+        self._sync_settings_cards()
+        return page
+
+    def _bg_desc(self):
+        if self._bg_path:
+            return '当前：' + os.path.basename(self._bg_path)
+        return '可选本地图片作窗口背景'
+
+    def _sync_settings_cards(self):
+        self._syncing_settings = True
+        try:
+            self.opt_theme.value = self._theme_key
+            self.opt_accent.value = self._accent_key
+            self.opt_scrim.value = int(self._bg_scrim)
+            self.card_mica.setChecked(bool(self._mica_on))
+            self.card_mica.switchButton.setText('开启' if self._mica_on else '关闭')
+            self.card_hwdec.setChecked(bool(self._hwdec_on))
+            self.card_hwdec.switchButton.setText('开启' if self._hwdec_on else '关闭')
+            self.card_bg.setContent(self._bg_desc())
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
+
+    def _on_card_theme(self, value):
+        if self._syncing_settings:
+            return
+        self.set_theme_choice(value)
+
+    def _on_card_accent(self, value):
+        if self._syncing_settings:
+            return
+        self._apply_accent(value)
+
+    def _on_card_scrim(self, value):
+        if self._syncing_settings:
+            return
+        self.set_bg_scrim(value)
+
+    def _on_card_mica(self, checked):
+        if self._syncing_settings:
+            return
+        self.set_mica(checked)
+
+    def _on_card_hwdec(self, checked):
+        if self._syncing_settings:
+            return
+        self.set_hwdec(checked)
+
+    def _safe_open_eq(self):
+        self._safe(self.open_equalizer)
+
+    def open_github(self):
+        try:
+            QDesktopServices.openUrl(QUrl(GITHUB_URL))
+        except Exception:
+            pass
+
+    def _apply_accent(self, key, persist=True):
+        allowed = [k for k, _, _ in ACCENT_CHOICES]
+        self._accent_key = key if key in allowed else 'auto'
+        try:
+            setThemeColor(QColor(accent_hex(self._accent_key)), save=False)
+        except Exception:
+            pass
+        try:
+            self._syncing_settings = True
+            self.opt_accent.value = self._accent_key
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
+        self._on_theme_changed()
+        if persist:
+            self._save_settings()
+
+    def set_mica(self, on, persist=True):
+        self._mica_on = bool(on)
+        self._sync_mica()
+        try:
+            self._syncing_settings = True
+            self.card_mica.switchButton.setText('开启' if self._mica_on else '关闭')
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
+        if persist:
+            self._save_settings()
+
+    def set_hwdec(self, on):
+        self._hwdec_on = bool(on)
+        self._cmd('set_property', 'hwdec', 'auto-safe' if self._hwdec_on else 'no')
+        try:
+            self._syncing_settings = True
+            self.card_hwdec.switchButton.setText('开启' if self._hwdec_on else '关闭')
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
+        if getattr(self, '_started', False):
+            self._save_settings()
 
     def _sync_native_view(self):
         """把承载页面的原生容器对齐到页面区域。
@@ -2230,9 +2631,8 @@ class PlayerWindow(FluentWindow):
                 cur = par
             if not cur or win32gui.GetParent(cur) != main:
                 return
-            porg = win32gui.ClientToScreen(main, (0, 0))
             r = win32gui.GetWindowRect(cur)
-            now = (r[0] - porg[0], r[1] - porg[1], r[2] - r[0], r[3] - r[1])
+            now = (r[0] - mx, r[1] - my, r[2] - r[0], r[3] - r[1])
             if now != want:
                 win32gui.SetWindowPos(cur, 0, want[0], want[1], want[2], want[3], 0x0004 | 0x0010)
             # 标题栏本身也是原生窗口，同样对齐
@@ -2264,6 +2664,9 @@ class PlayerWindow(FluentWindow):
             border-radius: 8px; padding: 0 10px; font-size: 12px; }
         #speedbtn:hover { border-color: %(accent)s; color: %(text)s; }
         #pllist { border: none; outline: none; padding: 0 2px 6px 2px; }
+        #settingsPanel { background: transparent; border: none; border-left: 1px solid %(border)s; }
+        #settingsContent { background: transparent; }
+        #settingsScroll { background: transparent; border: none; }
         ''' % c)
         if self.speed_popup is not None:
             try:
@@ -2272,14 +2675,143 @@ class PlayerWindow(FluentWindow):
                 pass
         for w in self.findChildren(QWidget):
             w.update()
+        for pg in (getattr(self, 'page', None),):
+            if pg is not None:
+                try:
+                    pg.update()
+                except Exception:
+                    pass
         self.update()
 
     def _toggle_light_dark(self):
         self.set_theme_choice('light' if isDarkTheme() else 'dark')
 
+    def show_theme_menu(self):
+        """标题栏「主题」按钮：弹出浅色 / 深色 / 跟随系统选择菜单。"""
+        m = RoundMenu('', self)
+        for tkey, tlabel in FLUENT_THEME_CHOICES:
+            mark = '✓  ' if self._theme_key == tkey else '　  '
+            m.addAction(Action(mark + tlabel,
+                               triggered=lambda checked=False, k=tkey: self._safe(lambda k=k: self.set_theme_choice(k))))
+        self._popup_menu_below(m, self.btn_theme)
+
+    # -------------------------- 背景图片 --------------------------
+    def choose_background(self):
+        start = os.path.dirname(self._bg_path) if self._bg_path else _pictures_dir()
+        path, _sel = QFileDialog.getOpenFileName(
+            self, '选择背景图片', start,
+            '图片文件 (*.png *.jpg *.jpeg *.bmp *.webp *.gif);;所有文件 (*.*)')
+        if not path:
+            return
+        path = os.path.normpath(path)
+        pm = QPixmap(path)
+        if pm.isNull():
+            QMessageBox.information(self, '背景图片', '无法读取该图片文件，请换一张试试。')
+            return
+        self._bg_path = path
+        self._apply_background()
+        try:
+            self.card_bg.setContent(self._bg_desc())
+        except Exception:
+            pass
+        self._save_settings()
+
+    def clear_background(self):
+        if not self._bg_path:
+            return
+        self._bg_path = ''
+        self._apply_background()
+        try:
+            self.card_bg.setContent(self._bg_desc())
+        except Exception:
+            pass
+        self._save_settings()
+
+    def set_bg_scrim(self, level):
+        self._bg_scrim = max(0, min(3, int(level)))
+        self._apply_background()
+        try:
+            self._syncing_settings = True
+            self.opt_scrim.value = int(self._bg_scrim)
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
+        self._save_settings()
+
+    def _apply_background(self):
+        # 背景图片统一画在整个窗口上（含标题栏、左侧导航、所有页面）
+        self._wbg_src = None
+        self._wbg_scaled = None
+        self._wbg_sig = None
+        for pg in (getattr(self, 'page', None),):
+            if pg is not None:
+                try:
+                    pg.set_background('', 0)
+                except Exception:
+                    pass
+        self.update()
+
+    def _window_bg_pixmap(self, w, h):
+        """返回按窗口尺寸等比铺满（居中裁切）的背景图，缓存缩放结果。"""
+        sig = (w, h)
+        if self._wbg_scaled is not None and self._wbg_sig == sig:
+            return self._wbg_scaled
+        if self._wbg_src is None:
+            pm = QPixmap(self._bg_path) if (self._bg_path and os.path.isfile(self._bg_path)) else QPixmap()
+            self._wbg_src = pm if not pm.isNull() else None
+        if self._wbg_src is None:
+            return None
+        pw, ph = self._wbg_src.width(), self._wbg_src.height()
+        if pw < 1 or ph < 1:
+            return None
+        scale = max(w / float(pw), h / float(ph))
+        sw, sh = max(1, int(round(pw * scale))), max(1, int(round(ph * scale)))
+        self._wbg_scaled = self._wbg_src.scaled(sw, sh, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self._wbg_sig = sig
+        return self._wbg_scaled
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not self._bg_path:
+            return
+        w, h = self.width(), self.height()
+        if w < 2 or h < 2:
+            return
+        pm = self._window_bg_pixmap(w, h)
+        if pm is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        ox = (int(pm.width()) - w) // 2
+        oy = (int(pm.height()) - h) // 2
+        p.drawPixmap(0, 0, pm, ox, oy, w, h)
+        # 主题遮罩：深色压暗、浅色提亮，保证文字与图标可读
+        a_dark = (0, 60, 105, 160)[self._bg_scrim]
+        a_light = (0, 75, 125, 185)[self._bg_scrim]
+        p.fillRect(self.rect(), QColor(0, 0, 0, a_dark) if isDarkTheme() else QColor(255, 255, 255, a_light))
+        p.end()
+
+    def _sync_mica(self):
+        """云母背景使用系统宿主色调：仅当应用主题与系统深浅一致（或跟随系统）时启用，否则退回纯色背景。"""
+        use = bool(self._mica_on)
+        if use and self._theme_key in ('light', 'dark'):
+            sys_light = _system_prefers_light()
+            if (self._theme_key == 'light') != sys_light:
+                use = False
+        try:
+            self.setMicaEffectEnabled(use)
+        except Exception:
+            pass
+
     def _on_theme_changed(self, *args):
         try:
             self._apply_style()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, '_mica_on'):
+                self._sync_mica()
         except Exception:
             pass
 
@@ -2292,7 +2824,15 @@ class PlayerWindow(FluentWindow):
         theme = mapping.get(key, FluentTheme.AUTO)
         self._theme_key = {FluentTheme.AUTO: 'auto', FluentTheme.LIGHT: 'light', FluentTheme.DARK: 'dark'}[theme]
         set_fluent_theme(theme, save=False)
+        try:
+            self._syncing_settings = True
+            self.opt_theme.value = self._theme_key
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
         self._on_theme_changed()
+        self._sync_mica()
         if save:
             self._save_settings()
 
@@ -2366,6 +2906,11 @@ class PlayerWindow(FluentWindow):
                 'eq_gains': [int(x) for x in self._eq_gains],
                 'eq_enabled': bool(self._eq_enabled),
                 'theme': self._theme_key,
+                'accent': self._accent_key,
+                'mica': bool(self._mica_on),
+                'background': self._bg_path,
+                'bg_scrim': int(self._bg_scrim),
+                'hwdec': bool(self._hwdec_on),
             }
             with open(CFG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=1)
@@ -2376,6 +2921,37 @@ class PlayerWindow(FluentWindow):
         tkey = st.get('theme')
         if isinstance(tkey, str):
             self.apply_theme(tkey, save=False)
+        akey = st.get('accent')
+        self._apply_accent(akey if isinstance(akey, str) else 'auto', persist=False)
+        self._mica_on = bool(st.get('mica', True))
+        try:
+            self._syncing_settings = True
+            self.card_mica.setChecked(self._mica_on)
+            self.card_mica.switchButton.setText('开启' if self._mica_on else '关闭')
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
+        self._sync_mica()
+        self._hwdec_on = bool(st.get('hwdec', True))
+        try:
+            self._bg_scrim = max(0, min(3, int(st.get('bg_scrim', 2))))
+        except Exception:
+            self._bg_scrim = 2
+        bg = st.get('background')
+        self._bg_path = bg if isinstance(bg, str) else ''
+        try:
+            self._syncing_settings = True
+            self.opt_theme.value = self._theme_key
+            self.opt_scrim.value = int(self._bg_scrim)
+            self.card_hwdec.setChecked(self._hwdec_on)
+            self.card_hwdec.switchButton.setText('开启' if self._hwdec_on else '关闭')
+            self.card_bg.setContent(self._bg_desc())
+        except Exception:
+            pass
+        finally:
+            self._syncing_settings = False
+        self._apply_background()
         self._vol_lock = True
         self.vol.setValue(int(st.get('volume', 100)))
         self._vol_lock = False
@@ -2444,7 +3020,7 @@ class PlayerWindow(FluentWindow):
                 '--no-config', '--no-terminal',
                 '--osc=no', '--osd-level=0',
                 '--vo=gpu',
-                '--hwdec=auto-safe',
+                '--hwdec=auto-safe' if self._hwdec_on else '--hwdec=no',
                 '--sub-auto=fuzzy', '--slang=chi,zho,zh,eng',
                 '--volume=100', '--volume-max=100', '--mute=no',
                 # 截图：固定存到“图片\影音播放器截图”，PNG
@@ -2884,8 +3460,7 @@ class PlayerWindow(FluentWindow):
         self._cmd('set_property', 'deband', 'yes' if self._deband else 'no')
 
     def toggle_hwdec(self):
-        self._hwdec_on = not self._hwdec_on
-        self._cmd('set_property', 'hwdec', 'auto-safe' if self._hwdec_on else 'no')
+        self.set_hwdec(not self._hwdec_on)
 
     def rotate_video(self):
         self._rotate = (self._rotate + 90) % 360
@@ -3455,10 +4030,16 @@ class PlayerWindow(FluentWindow):
         if self._fullscreen:
             self.exit_fullscreen()
         else:
+            # 设置面板开着时先收起，全屏只留视频
+            try:
+                self.close_settings()
+            except Exception:
+                pass
             self._pl_was_visible = self.pl_panel.isVisible()
             self._fullscreen = True
             self.pl_panel.setVisible(False)
             self.titleBar.hide()
+            self.navigationInterface.hide()
             self.widgetLayout.setContentsMargins(0, 0, 0, 0)
             self.showFullScreen()
             self.btn_full.set_icon('fullscreen_exit')
@@ -3478,6 +4059,7 @@ class PlayerWindow(FluentWindow):
             self.widgetLayout.setContentsMargins(0, 48, 0, 0)
             self.titleBar.show()
             self.titleBar.raise_()
+            self.navigationInterface.show()
             self.pl_panel.setVisible(self._pl_was_visible)
             self.showNormal()
             self.btn_full.set_icon('fullscreen')
@@ -3519,6 +4101,10 @@ class PlayerWindow(FluentWindow):
         return super().eventFilter(obj, event)
 
     def toggle_playlist(self):
+        if hasattr(self, 'settings_panel') and self.settings_panel.isVisible():
+            self._pl_was_visible = True
+            self.close_settings()
+            return
         self.pl_panel.setVisible(not self.pl_panel.isVisible())
 
     def remove_selected(self):
@@ -3803,6 +4389,16 @@ class PlayerWindow(FluentWindow):
         for tkey, tlabel in FLUENT_THEME_CHOICES:
             add(thm, mark(self._theme_key == tkey) + tlabel, lambda k=tkey: self.set_theme_choice(k))
 
+        # ---- 背景图片 ----
+        bgm = sub(m, '背景图片')
+        add(bgm, '选择背景图片…', self.choose_background)
+        add(bgm, mark(not self._bg_path) + '不使用背景图片', self.clear_background)
+        if self._bg_path:
+            add(bgm, '当前：' + os.path.basename(self._bg_path), lambda: None)
+        bgm.addSeparator()
+        for lv, lname in BG_SCRIM_CHOICES:
+            add(bgm, mark(self._bg_scrim == lv) + '遮罩：' + lname, lambda v=lv: self.set_bg_scrim(v))
+
         m.addSeparator()
         add(m, '媒体信息（I）', self.show_media_info)
         add(m, '快捷键说明（F1）', self.show_shortcuts)
@@ -3829,6 +4425,20 @@ class PlayerWindow(FluentWindow):
         if y < g.top() + 4:
             y = ax.y() + anchor.height() + 4
             y = min(y, g.bottom() - h - 4)
+        m.exec(QPoint(int(x), int(y)))
+
+    def _popup_menu_below(self, m, anchor):
+        """把菜单弹在 anchor 下方并左对齐（标题栏按钮用），夹在屏幕可用范围内。"""
+        m.adjustSize()
+        w = max(m.width(), 180)
+        h = m.height()
+        ax = anchor.mapToGlobal(QPoint(0, 0))
+        scr = QApplication.screenAt(ax) or QApplication.primaryScreen()
+        g = scr.availableGeometry()
+        x = max(g.left() + 4, min(ax.x(), g.right() - w - 4))
+        y = ax.y() + anchor.height() + 4
+        if y + h > g.bottom() - 4:
+            y = max(g.top() + 4, g.bottom() - h - 4)
         m.exec(QPoint(int(x), int(y)))
 
     def show_shortcuts(self):

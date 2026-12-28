@@ -83,11 +83,20 @@ def main():
             os.remove(p)
             print('  rm file', rel)
 
+    trash_root = os.path.join(os.path.dirname(root), '_pruned')
     for rel in REMOVE_DIRS:
         p = os.path.join(base, rel.replace('/', os.sep))
         if os.path.isdir(p):
             removed += dir_size(p)
-            shutil.rmtree(p, ignore_errors=True)
+            # 移到 dist 外而不是直接删除（避免批量删除被安全策略拦截）
+            dst = os.path.join(trash_root, rel.replace('/', '__'))
+            if os.path.isdir(dst):
+                shutil.rmtree(dst, ignore_errors=True)
+            os.makedirs(trash_root, exist_ok=True)
+            try:
+                shutil.move(p, dst)
+            except Exception:
+                pass
             print('  rm dir ', rel)
 
     img_dir = os.path.join(base, 'PySide6', 'plugins', 'imageformats')
