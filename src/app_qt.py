@@ -238,7 +238,7 @@ ACCENT_CHOICES = [
     ('green', '绿色', '#107c10'),
     ('pink', '粉色', '#e3008c'),
 ]
-APP_VERSION = '2.1.2'
+APP_VERSION = '2.1.3'
 GITHUB_URL = 'https://github.com/moqi12386/YingYinPlayer'
 
 
@@ -807,34 +807,63 @@ class ElidedLabel(QLabel):
 
 
 class ThumbProvider(QObject):
-    """后台缩略图生成：用独立的 mpv 进程按整秒 seek + 截图 PNG，不影响主播放。"""
+    """后台缩略图生成：用独立的 mpv 进程按整秒 seek + 缩放截图 PNG（不干扰主播放）。
+
+    支持“紧急请求”（鼠标所在秒）与“预取队列”（相邻秒），紧急请求到达时丢弃预取并打断
+    正在处理的预取，保证拖动/悬停时当前秒最快返回。
+    """
     ready = Signal(str, int, str)  # (media_path, second, png_path)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._cv = threading.Condition()
-        self._pending = None
+        self._urgent = None       # (path, sec)，sec < 0 表示只预加载文件
+        self._prefetch = []       # 预取队列 [(path, sec), ...]
+        self._queued = set()
         self._stop = False
         self._mpv = None
         self._proc = None
         self._loaded = ''
+        self._shot_seq = 0
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def request(self, path, sec):
+        """紧急请求：鼠标当前指向的整秒；清空旧的预取队列。"""
         with self._cv:
-            self._pending = (path, int(sec))
+            self._urgent = (path, int(sec))
+            self._prefetch.clear()
+            self._queued.clear()
             self._cv.notify()
+
+    def prefetch(self, path, sec):
+        """低优先级预取相邻秒，紧急请求到达时会被丢弃。"""
+        key = (path, int(sec))
+        with self._cv:
+            if self._urgent == key or key in self._queued:
+                return
+            self._queued.add(key)
+            self._prefetch.append(key)
+            if len(self._prefetch) > 16:
+                old = self._prefetch.pop(0)
+                self._queued.discard(old)
+            self._cv.notify()
+
+    def preload(self, path):
+        """后台先把媒体文件加载到缩略图进程，首次悬停不用再等加载。"""
+        if path:
+            self.request(path, -1)
 
     def stop(self):
         with self._cv:
             self._stop = True
-            self._pending = None
+            self._urgent = None
+            self._prefetch.clear()
             self._cv.notify()
 
-    def _has_pending(self):
+    def _has_urgent(self):
         with self._cv:
-            return self._stop or self._pending is not None
+            return self._stop or self._urgent is not None
 
     def _ensure_mpv(self):
         if self._proc is not None and self._proc.poll() is None and self._mpv is not None:
@@ -843,9 +872,11 @@ class ThumbProvider(QObject):
         if not exe:
             return None
         pipe = r'\\.\pipe\yingyin_thumb_%d' % os.getpid()
+        # 截图前先缩放裁切到 352x198（预览框 2 倍分辨率）：PNG 编解码快、4K 源也不卡
+        vf = 'lavfi=[scale=352:198:force_original_aspect_ratio=increase,crop=352:198]'
         args = [exe, '--no-config', '--idle=yes', '--pause=yes', '--ao=null', '--vo=null',
                 '--no-sub', '--no-osc', '--hwdec=no', '--force-window=no',
-                '--screenshot-format=png', '--input-ipc-server=' + pipe]
+                '--vf=' + vf, '--screenshot-format=png', '--input-ipc-server=' + pipe]
         try:
             flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
             self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -879,12 +910,16 @@ class ThumbProvider(QObject):
     def _run(self):
         while True:
             with self._cv:
-                while self._pending is None and not self._stop:
+                while self._urgent is None and not self._prefetch and not self._stop:
                     self._cv.wait(0.25)
                 if self._stop:
                     break
-                req = self._pending
-                self._pending = None
+                if self._urgent is not None:
+                    req = self._urgent
+                    self._urgent = None
+                else:
+                    req = self._prefetch.pop(0)
+                    self._queued.discard(req)
             try:
                 self._make(req[0], req[1])
             except Exception:
@@ -903,7 +938,7 @@ class ThumbProvider(QObject):
             end = time.time() + 4.0
             ok = False
             while time.time() < end:
-                if self._has_pending():
+                if self._has_urgent():
                     return
                 try:
                     if m.get('path') == path and m.get('duration'):
@@ -911,17 +946,17 @@ class ThumbProvider(QObject):
                         break
                 except Exception:
                     pass
-                time.sleep(0.03)
+                time.sleep(0.02)
             if not ok:
                 return
             self._loaded = path
-        if self._has_pending():
+        if sec < 0 or self._has_urgent():
             return
         m.cmd('set_property', 'pause', 'yes')
         m.cmd('seek', str(sec), 'absolute', 'exact')
-        end = time.time() + 1.5
+        end = time.time() + 1.2
         while time.time() < end:
-            if self._has_pending():
+            if self._has_urgent():
                 return
             try:
                 tp = m.get('time-pos')
@@ -929,14 +964,15 @@ class ThumbProvider(QObject):
                     break
             except Exception:
                 pass
-            time.sleep(0.008)
-        if self._has_pending():
+            time.sleep(0.003)
+        if self._has_urgent():
             return
         try:
             os.makedirs(THUMB_DIR, exist_ok=True)
         except Exception:
             return
-        out = os.path.join(THUMB_DIR, 'thumb_%d.png' % (int(sec) % 2))
+        self._shot_seq += 1
+        out = os.path.join(THUMB_DIR, 'thumb_%d.png' % (self._shot_seq % 8))
         try:
             if os.path.isfile(out):
                 os.remove(out)
@@ -2456,6 +2492,7 @@ class PlayerWindow(FluentWindow):
         self._thumb_keys = []
         self._preview_sec = None
         self._preview_path = ''
+        self._preview_req_key = None
         self._thumb_provider = ThumbProvider(self)
         self._thumb_provider.ready.connect(self._on_thumb_ready, Qt.QueuedConnection)
 
@@ -3331,6 +3368,12 @@ class PlayerWindow(FluentWindow):
         if path != self._seen_path:
             self._seen_path = path
             try:
+                if path and not is_url(path) and os.path.isfile(path):
+                    # 提前把文件加载到缩略图进程；换片时清掉旧片缩略图缓存
+                    if self._thumb_cache:
+                        self._thumb_cache.clear()
+                        self._thumb_keys.clear()
+                    self._thumb_provider.preload(path)
                 QTimer.singleShot(700, self._invalidate_menu)
             except Exception:
                 pass
@@ -3469,6 +3512,11 @@ class PlayerWindow(FluentWindow):
         self.index = i
         entry = self.playlist[i]
         self._cmd('loadfile', entry, 'replace')
+        try:
+            if entry and not is_url(entry) and os.path.isfile(entry):
+                self._thumb_provider.preload(entry)
+        except Exception:
+            pass
         self._eof_prev = False
         self._touch_recent(entry)
         self.pl_delegate.current_row = i
@@ -3583,7 +3631,14 @@ class PlayerWindow(FluentWindow):
             else:
                 pop.set_pixmap(None)
                 if path:
-                    self._thumb_provider.request(path, sec)
+                    if self._preview_req_key != key:
+                        self._preview_req_key = key
+                        self._thumb_provider.request(path, sec)
+                    # 预取相邻几秒：小幅拖动/微调时直接命中缓存
+                    for d in (1, -1, 2, -2, 3, -3):
+                        s2 = sec + d
+                        if 0 <= s2 <= int(dur) and (path, s2) not in self._thumb_cache:
+                            self._thumb_provider.prefetch(path, s2)
             self._preview_sec = sec
             self._preview_path = path
             scr = QApplication.screenAt(gpos) or QApplication.primaryScreen()
@@ -3604,6 +3659,7 @@ class PlayerWindow(FluentWindow):
 
     def _hide_seek_preview(self):
         self._preview_sec = None
+        self._preview_req_key = None
         try:
             self._seek_preview.hide()
         except Exception:
