@@ -237,7 +237,7 @@ ACCENT_CHOICES = [
     ('green', '绿色', '#107c10'),
     ('pink', '粉色', '#e3008c'),
 ]
-APP_VERSION = '2.1.0'
+APP_VERSION = '2.1.1'
 GITHUB_URL = 'https://github.com/moqi12386/YingYinPlayer'
 
 
@@ -2095,6 +2095,9 @@ class PlayerWindow(FluentWindow):
         self._wbg_scaled = None
         self._wbg_sig = None
         self._syncing_settings = False
+        self._menu_cache = None
+        self._menu_cache_fp = None
+        self._seen_path = ''
         set_fluent_theme(FluentTheme.AUTO, save=False)
         try:
             fluent_config.themeChanged.connect(self._on_theme_changed)
@@ -2124,6 +2127,8 @@ class PlayerWindow(FluentWindow):
         self._restore_state(st)
 
         QTimer.singleShot(150, self._start_mpv)
+        # 空闲时预先构建“更多”菜单，避免点击时卡顿
+        QTimer.singleShot(2200, self._prewarm_menu)
 
     # -------------------------- UI --------------------------
     def _build_ui(self):
@@ -3118,6 +3123,12 @@ class PlayerWindow(FluentWindow):
         if 'mute' in s:
             self.btn_mute.set_icon('muted' if s['mute'] else 'volume')
         path = s.get('path') or ''
+        if path != self._seen_path:
+            self._seen_path = path
+            try:
+                QTimer.singleShot(700, self._invalidate_menu)
+            except Exception:
+                pass
         if path:
             base = entry_title(path)
             self.setWindowTitle('%s - %s' % (APP_NAME, base))
@@ -3412,6 +3423,11 @@ class PlayerWindow(FluentWindow):
     def _safe(self, fn):
         try:
             fn()
+        except Exception:
+            pass
+        # 动作可能改变菜单里的勾选/状态，稍后重建缓存
+        try:
+            QTimer.singleShot(250, self._invalidate_menu)
         except Exception:
             pass
 
@@ -4404,9 +4420,58 @@ class PlayerWindow(FluentWindow):
         add(m, '快捷键说明（F1）', self.show_shortcuts)
         return m
 
+    def _menu_fingerprint(self):
+        return (self.loop_mode, bool(self._pinned), bool(self._hwdec_on), self._theme_key,
+                self._accent_key, bool(self._bg_path), int(self._bg_scrim),
+                bool(self.pl_panel.isVisible()), self._last.get('path') or '',
+                self._rotate, self._aspect, bool(self._deinterlace), bool(self._deband),
+                bool(self._eq_enabled), tuple(self._eq_gains), bool(self._recording))
+
+    def _prewarm_menu(self):
+        """空闲时预构建“更多”菜单，点击时直接弹出不卡顿。"""
+        try:
+            if getattr(self, '_closing', False) or not self.isVisible():
+                return
+            if QApplication.activePopupWidget() is not None:
+                return
+            fp = self._menu_fingerprint()
+            if self._menu_cache is None or self._menu_cache_fp != fp:
+                old = self._menu_cache
+                self._menu_cache = self._build_main_menu()
+                self._menu_cache_fp = fp
+                if old is not None:
+                    try:
+                        old.deleteLater()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def _invalidate_menu(self):
+        old = getattr(self, '_menu_cache', None)
+        self._menu_cache = None
+        self._menu_cache_fp = None
+        if old is not None:
+            try:
+                old.deleteLater()
+            except Exception:
+                pass
+        QTimer.singleShot(120, self._prewarm_menu)
+
     def show_more_menu(self):
-        m = self._build_main_menu()
-        self._popup_menu_above(m, self.btn_more)
+        fp = self._menu_fingerprint()
+        if self._menu_cache is None or self._menu_cache_fp != fp:
+            old = self._menu_cache
+            self._menu_cache = self._build_main_menu()
+            self._menu_cache_fp = fp
+            if old is not None:
+                try:
+                    old.deleteLater()
+                except Exception:
+                    pass
+        self._popup_menu_above(self._menu_cache, self.btn_more)
+        # 菜单关闭后刷新缓存（期间状态可能变化）
+        QTimer.singleShot(350, self._prewarm_menu)
 
     def _popup_menu_above(self, m, anchor):
         """把菜单放在 anchor 上方并右对齐，夹在屏幕可用范围内，避免被裁掉。"""

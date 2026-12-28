@@ -41,7 +41,7 @@ class MPV:
             while time.time() < end:
                 line = self._readline()
                 if not line:
-                    time.sleep(0.01); continue
+                    time.sleep(0.0005); continue
                 try: msg = json.loads(line)
                 except Exception: continue
                 if msg.get('request_id') == rid:
@@ -50,16 +50,22 @@ class MPV:
             return None
 
     def _readline(self):
-        while b'\n' in self.buf:
+        if b'\n' in self.buf:
             line, self.buf = self.buf.split(b'\n', 1)
             return line.decode('utf-8','replace')
+        # 用 PeekNamedPipe 非阻塞轮询可用字节数，有数据才读，避免每次读空等 10ms
         try:
-            hr, data = win32file.ReadFile(self.h, 65536)
-            if data:
-                self.buf += data
-                return None
+            _, avail, _ = win32pipe.PeekNamedPipe(self.h, 0)
         except Exception:
             return None
+        if avail <= 0:
+            return None
+        try:
+            hr, data = win32file.ReadFile(self.h, min(max(avail, 1), 1 << 20))
+        except Exception:
+            return None
+        if data:
+            self.buf += data
         return None
 
     def get(self, prop): return self.cmd('get_property', prop)
