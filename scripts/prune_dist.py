@@ -33,7 +33,8 @@ REMOVE_FILES = [
 
 REMOVE_DIRS = [
     'PySide6/translations',
-    'PySide6/plugins/iconengines',
+    # 注意：不要删 iconengines（qsvgicon.dll），否则 QIcon 无法渲染 QFluentWidgets 的 SVG 图标，
+    # 标题栏按钮图标会消失、导航项图标与文字错位
     'PySide6/plugins/tls',
     'PySide6/plugins/networkinformation',
     'PySide6/plugins/generic',
