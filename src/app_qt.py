@@ -25,7 +25,8 @@ from datetime import datetime
 
 from PySide6.QtCore import (Qt, QTimer, Signal, QRectF, QPointF, QPoint, QSize, QByteArray, QEvent, QUrl)
 from PySide6.QtGui import (QPainter, QColor, QBrush, QLinearGradient, QPen, QPainterPath,
-                           QShortcut, QKeySequence, QFont, QFontMetrics, QIcon, QPixmap, QDesktopServices)
+                           QShortcut, QKeySequence, QFont, QFontMetrics, QIcon, QPixmap, QDesktopServices,
+                           QCursor)
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QLabel, QPushButton, QListWidget, QFileDialog, QSlider,
                                QSizePolicy, QFrame, QMessageBox, QMenu, QStyledItemDelegate,
@@ -117,6 +118,9 @@ SPEED_FINE = 0.05
 SPEED_STEP = 0.10
 SPEED_CHIPS = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
 SPEED_PRESETS = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0]
+
+# 全屏：鼠标静止多少秒后自动隐藏底部控制栏
+FS_AUTOHIDE_DELAY = 2.5
 
 # 滤镜预设（label, 显示名, mpv 滤镜表达式）
 VIDEO_FILTER_PRESETS = [
@@ -1782,6 +1786,16 @@ class PlayerWindow(QMainWindow):
         self._eof_prev = False
         self._pending_files = list(initial_files or [])
 
+        # 全屏底栏自动隐藏
+        self._fs_last_cursor = None
+        self._fs_last_active = 0.0
+        self._fs_hide_timer = QTimer(self)
+        self._fs_hide_timer.setInterval(100)
+        self._fs_hide_timer.timeout.connect(self._fs_autohide_tick)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
         self._build_ui()
         self._make_grips()
         self._install_shortcuts()
@@ -1927,6 +1941,7 @@ class PlayerWindow(QMainWindow):
         # ---- 底栏 ----
         bottom = QFrame()
         bottom.setObjectName('bottombar')
+        self.bottombar = bottom
         bv = QVBoxLayout(bottom)
         bv.setContentsMargins(16, 2, 16, 10)
         bv.setSpacing(0)
@@ -3217,16 +3232,57 @@ class PlayerWindow(QMainWindow):
             self.btn_full.set_icon('fullscreen_exit')
             self.btn_full.setToolTip('退出全屏 (F)')
             self._update_grips()
+            # 进入全屏：先显示底栏，鼠标静止一段时间后自动隐藏
+            self.bottombar.setVisible(True)
+            self._fs_last_cursor = QCursor.pos()
+            self._fs_last_active = time.monotonic()
+            self._fs_hide_timer.start()
 
     def exit_fullscreen(self):
         if self._fullscreen:
             self._fullscreen = False
+            self._fs_hide_timer.stop()
+            self.bottombar.setVisible(True)
             self.topbar.setVisible(True)
             self.pl_panel.setVisible(self._pl_was_visible)
             self.showNormal()
             self.btn_full.set_icon('fullscreen')
             self.btn_full.setToolTip('全屏 (F)')
             self._update_grips()
+
+    # -------------------------- 全屏底栏自动隐藏 --------------------------
+    def _fs_show_controls(self):
+        """全屏时记录鼠标活动：底栏若已隐藏则重新显示，并重置隐藏倒计时。"""
+        if not self._fullscreen:
+            return
+        self._fs_last_active = time.monotonic()
+        if not self.bottombar.isVisible():
+            self.bottombar.setVisible(True)
+
+    def _fs_autohide_tick(self):
+        if not self._fullscreen:
+            self._fs_hide_timer.stop()
+            return
+        # 视频区是 mpv 子窗口，Qt 收不到它上面的鼠标移动，用全局光标位置判断活动
+        pos = QCursor.pos()
+        if self._fs_last_cursor is None or pos != self._fs_last_cursor:
+            self._fs_last_cursor = QPoint(pos)
+            self._fs_show_controls()
+        if not self.bottombar.isVisible():
+            return
+        # 菜单/对话框打开期间不隐藏
+        if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+            self._fs_last_active = time.monotonic()
+            return
+        if time.monotonic() - self._fs_last_active >= FS_AUTOHIDE_DELAY:
+            self.bottombar.setVisible(False)
+
+    def eventFilter(self, obj, event):
+        # 全屏时任何鼠标操作（移动/点击/滚轮）都重新显示底栏
+        if self._fullscreen and event.type() in (QEvent.MouseMove, QEvent.MouseButtonPress,
+                                                 QEvent.MouseButtonRelease, QEvent.Wheel):
+            self._fs_show_controls()
+        return super().eventFilter(obj, event)
 
     def toggle_playlist(self):
         self.pl_panel.setVisible(not self.pl_panel.isVisible())
@@ -3656,6 +3712,14 @@ class PlayerWindow(QMainWindow):
         self._update_grips()
 
     def closeEvent(self, e):
+        try:
+            self._fs_hide_timer.stop()
+        except Exception:
+            pass
+        try:
+            QApplication.instance().removeEventFilter(self)
+        except Exception:
+            pass
         self._save_settings()
         if self._recording:
             try:
