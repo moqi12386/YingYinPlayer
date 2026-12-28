@@ -13,7 +13,8 @@
 ## 功能特性
 
 **界面与交互**
-- 无边框单标题栏深色界面、矢量自绘图标、全中文
+- **Windows 11 Fluent 风格界面**（基于开源库 [PySide6-Fluent-Widgets](https://github.com/zhiyiYo/PyQt-Fluent-Widgets)）：Fluent 标题栏与窗口按钮、WinUI 圆角菜单、Fluent 滑块/按钮等控件，矢量自绘图标，全中文
+- 外观主题：**跟随 Windows 系统 / 浅色 / 深色**，标题栏 ☀ 按钮一键切换深/浅色，「更多 → 外观主题」中选择并自动记住
 - 全屏底部控制栏自动隐藏：鼠标静止约 2.5 秒后隐藏、画面铺满屏幕，移动 / 点击 / 滚轮立即唤出
 - 视频区鼠标手势：左键单击暂停 / 双击全屏 / 右键主菜单 / 滚轮音量 ±5 / 中键静音
 - 底栏与“更多”菜单；菜单自动避让屏幕边缘，子菜单不截断
@@ -140,6 +141,8 @@ THIRD_PARTY_NOTICES.md   第三方组件与许可说明
 
 - [mpv](https://github.com/mpv-player/mpv) —— 提供强大的播放内核
 - [Qt for Python (PySide6)](https://doc.qt.io/qtforpython-6/) —— 界面框架
+- [PySide6-Fluent-Widgets (QFluentWidgets)](https://github.com/zhiyiYo/PyQt-Fluent-Widgets) —— Windows 11 Fluent 风格控件库（GPLv3）
+- [PySideSix-Frameless-Window](https://github.com/zhiyiYo/PyQt-Frameless-Window) —— 无边框窗口支持（LGPLv3）
 - [PyInstaller](https://pyinstaller.org/) —— 打包工具
 - [Inno Setup](https://jrsoftware.org/isinfo.php) —— 安装程序
 - [Inno Setup 简体中文翻译](https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation) —— 安装向导中文化

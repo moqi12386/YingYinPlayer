@@ -22,6 +22,7 @@ import io
 import urllib.request
 import urllib.parse
 from datetime import datetime
+from string import Template
 
 from PySide6.QtCore import (Qt, QTimer, Signal, QRectF, QPointF, QPoint, QSize, QByteArray, QEvent, QUrl)
 from PySide6.QtGui import (QPainter, QColor, QBrush, QLinearGradient, QPen, QPainterPath,
@@ -35,6 +36,11 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
                                QCheckBox, QListWidgetItem)
 
 from mpvipc import MPV
+
+from qfluentwidgets import (FluentWindow, FluentIcon, TransparentToolButton, TransparentPushButton,
+                            PrimaryToolButton, RoundMenu, Action, Slider as FluentSlider,
+                            Theme as FluentTheme, setTheme as set_fluent_theme,
+                            isDarkTheme, qconfig as fluent_config)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 APP_NAME = '影音播放器'
@@ -59,21 +65,193 @@ MENU_ARROW = os.path.join(CFG_DIR, 'menu_arrow.png')
 SHADER_DIR = os.path.join(CFG_DIR, 'shaders')
 SUB_DIR = os.path.join(CFG_DIR, 'subtitles')
 
+# ============================================================ 主题 / 外观风格
+THEMES = {
+    'dark': {
+        'label': '深色（默认）',
+        'bg': '#0f1115', 'panel': '#12151b', 'card': '#171b24', 'card2': '#1c212b',
+        'input': '#0f1115', 'border': '#232833', 'border2': '#2b303b', 'border3': '#3d4759',
+        'text': '#e8eaed', 'text2': '#c9d1e0', 'text_dim': '#8b919e', 'text_muted': '#6f7787',
+        'text_faint': '#565d6c', 'text_disabled': '#5b6270',
+        'accent': '#4f8cff', 'accent_hover': '#6aa4ff', 'accent_pressed': '#3b74e0',
+        'accent2': '#8b5cf6', 'on_accent': '#ffffff',
+        'accent_text': '#6aa4ff', 'accent_soft': '#1e3050',
+        'hover_bg': '#1e2430', 'pressed_bg': '#273042', 'menu_sel': '#243049',
+        'selected': '#1d2a44', 'hover_row': '#1a1f2a',
+        'row_text': '#9aa3b2', 'row_text_hover': '#e8eaed', 'row_text_sel': '#ffffff',
+        'track': '#2b303b', 'knob': '#ffffff', 'scroll': '#2f3542', 'scroll_hover': '#414a5c',
+        'menu_bg': '#171b24', 'tooltip_bg': '#1c212b', 'tooltip_border': '#2f3644',
+        'dot': '#3a4150', 'danger': '#e5484d', 'danger_pressed': '#c93b40', 'ok': '#6fbf73',
+        'win_border': '#232833',
+    },
+    'win11_light': {
+        'label': 'Windows 11 浅色',
+        'bg': '#f3f3f3', 'panel': '#f3f3f3', 'card': '#ffffff', 'card2': '#f9f9f9',
+        'input': '#ffffff', 'border': '#e5e5e5', 'border2': '#d6d6d6', 'border3': '#b8b8b8',
+        'text': '#1a1a1a', 'text2': '#1a1a1a', 'text_dim': '#5d5d5d', 'text_muted': '#767676',
+        'text_faint': '#8a8a8a', 'text_disabled': '#a0a0a0',
+        'accent': '#0067c0', 'accent_hover': '#1975c5', 'accent_pressed': '#005a9e',
+        'accent2': '#0078d4', 'on_accent': '#ffffff',
+        'accent_text': '#0067c0', 'accent_soft': '#cce4f7',
+        'hover_bg': '#eaeaea', 'pressed_bg': '#dcdcdc', 'menu_sel': '#e6f0fa',
+        'selected': '#cce4f7', 'hover_row': '#ededed',
+        'row_text': '#4a4a4a', 'row_text_hover': '#1a1a1a', 'row_text_sel': '#1a1a1a',
+        'track': '#d6d6d6', 'knob': '#0067c0', 'scroll': '#c2c2c2', 'scroll_hover': '#a6a6a6',
+        'menu_bg': '#ffffff', 'tooltip_bg': '#ffffff', 'tooltip_border': '#d6d6d6',
+        'dot': '#b0b0b0', 'danger': '#c42b1c', 'danger_pressed': '#a52619', 'ok': '#0f7b0f',
+        'win_border': '#d6d6d6',
+    },
+    'win11_dark': {
+        'label': 'Windows 11 深色',
+        'bg': '#202020', 'panel': '#272727', 'card': '#2c2c2c', 'card2': '#323232',
+        'input': '#2d2d2d', 'border': '#3d3d3d', 'border2': '#454545', 'border3': '#5a5a5a',
+        'text': '#ffffff', 'text2': '#f0f0f0', 'text_dim': '#c8c8c8', 'text_muted': '#a0a0a0',
+        'text_faint': '#8a8a8a', 'text_disabled': '#7a7a7a',
+        'accent': '#60cdff', 'accent_hover': '#7ad5ff', 'accent_pressed': '#4cc2f1',
+        'accent2': '#60cdff', 'on_accent': '#000000',
+        'accent_text': '#60cdff', 'accent_soft': '#1f3a4a',
+        'hover_bg': '#333333', 'pressed_bg': '#3f3f3f', 'menu_sel': '#3a3a3a',
+        'selected': '#2d4456', 'hover_row': '#2f2f2f',
+        'row_text': '#c4c4c4', 'row_text_hover': '#ffffff', 'row_text_sel': '#ffffff',
+        'track': '#494949', 'knob': '#60cdff', 'scroll': '#5a5a5a', 'scroll_hover': '#7a7a7a',
+        'menu_bg': '#2c2c2c', 'tooltip_bg': '#2c2c2c', 'tooltip_border': '#454545',
+        'dot': '#6a6a6a', 'danger': '#ff99a4', 'danger_pressed': '#c42b1c', 'ok': '#6ccb5f',
+        'win_border': '#3d3d3d',
+    },
+    'oled': {
+        'label': '纯黑（OLED）',
+        'bg': '#000000', 'panel': '#070707', 'card': '#101010', 'card2': '#151515',
+        'input': '#0a0a0a', 'border': '#1c1c1c', 'border2': '#262626', 'border3': '#3a3a3a',
+        'text': '#f2f2f2', 'text2': '#d8d8d8', 'text_dim': '#9a9a9a', 'text_muted': '#7a7a7a',
+        'text_faint': '#555555', 'text_disabled': '#555555',
+        'accent': '#4f8cff', 'accent_hover': '#6aa4ff', 'accent_pressed': '#3b74e0',
+        'accent2': '#8b5cf6', 'on_accent': '#ffffff',
+        'accent_text': '#6aa4ff', 'accent_soft': '#16233d',
+        'hover_bg': '#141414', 'pressed_bg': '#1f1f1f', 'menu_sel': '#1b1b1b',
+        'selected': '#16213a', 'hover_row': '#121212',
+        'row_text': '#9a9a9a', 'row_text_hover': '#f2f2f2', 'row_text_sel': '#ffffff',
+        'track': '#262626', 'knob': '#ffffff', 'scroll': '#303030', 'scroll_hover': '#4a4a4a',
+        'menu_bg': '#101010', 'tooltip_bg': '#141414', 'tooltip_border': '#2a2a2a',
+        'dot': '#333333', 'danger': '#e5484d', 'danger_pressed': '#c93b40', 'ok': '#6fbf73',
+        'win_border': '#1c1c1c',
+    },
+    'warm': {
+        'label': '护眼米色',
+        'bg': '#f3ecdf', 'panel': '#f7f1e6', 'card': '#fbf7ef', 'card2': '#fdfaf4',
+        'input': '#fffdf8', 'border': '#e0d5c0', 'border2': '#d3c6ad', 'border3': '#b9a988',
+        'text': '#33291d', 'text2': '#3d3223', 'text_dim': '#6b5d49', 'text_muted': '#857660',
+        'text_faint': '#9a8c75', 'text_disabled': '#b0a28b',
+        'accent': '#b25f1e', 'accent_hover': '#c97430', 'accent_pressed': '#96501a',
+        'accent2': '#d98a3c', 'on_accent': '#ffffff',
+        'accent_text': '#b25f1e', 'accent_soft': '#f0dcc0',
+        'hover_bg': '#ebe1cf', 'pressed_bg': '#e0d3bc', 'menu_sel': '#eee2cd',
+        'selected': '#f0dcc0', 'hover_row': '#f1e8d8',
+        'row_text': '#6b5d49', 'row_text_hover': '#33291d', 'row_text_sel': '#33291d',
+        'track': '#d9ccb3', 'knob': '#b25f1e', 'scroll': '#c8b89a', 'scroll_hover': '#ae9c7c',
+        'menu_bg': '#fbf7ef', 'tooltip_bg': '#fbf7ef', 'tooltip_border': '#d3c6ad',
+        'dot': '#b9a988', 'danger': '#b7312b', 'danger_pressed': '#952521', 'ok': '#3f7a2e',
+        'win_border': '#d3c6ad',
+    },
+}
+
+# 菜单里可选的外观风格；system = 跟随 Windows 浅色/深色设置
+THEME_CHOICES = [
+    ('system', '跟随 Windows 系统'),
+    ('win11_light', 'Windows 11 浅色'),
+    ('win11_dark', 'Windows 11 深色'),
+    ('dark', '深色（默认）'),
+    ('oled', '纯黑（OLED）'),
+    ('warm', '护眼米色'),
+]
+
+DEFAULT_THEME = 'dark'
+THEME = THEMES['dark']
+THEME_ACTIVE = 'dark'
+
+
+def _system_prefers_light():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r'Software\Microsoft\Windows\CurrentVersion\Themes\Personalize') as k:
+            return int(winreg.QueryValueEx(k, 'AppsUseLightTheme')[0]) != 0
+    except Exception:
+        return True
+
+
+def resolve_theme(key):
+    if key == 'system':
+        return 'win11_light' if _system_prefers_light() else 'win11_dark'
+    return key if key in THEMES else DEFAULT_THEME
+
+
+def set_theme(key):
+    """切换全局主题；返回实际生效的主题 key。"""
+    global THEME, THEME_ACTIVE
+    THEME_ACTIVE = resolve_theme(key)
+    THEME = THEMES[THEME_ACTIVE]
+    return THEME_ACTIVE
+
+
+def _fluent_theme_dict():
+    """自绘控件使用的配色：跟随 QFluentWidgets 当前浅色/深色主题。"""
+    return THEMES['win11_dark' if isDarkTheme() else 'win11_light']
+
+
+def th(key):
+    base = _fluent_theme_dict()
+    if key == 'accent_text':
+        return base['accent']
+    return base.get(key, '#ff00ff')
+
+
+def theme_tokens():
+    return {k: v for k, v in _fluent_theme_dict().items() if isinstance(v, str)}
+
+
+FLUENT_THEME_CHOICES = [('auto', '跟随 Windows 系统'), ('light', '浅色'), ('dark', '深色')]
+
+
+def make_app_icon():
+    """应用图标（渐变圆角方块 + 播放三角），供窗口 / 任务栏使用。"""
+    pm = QPixmap(128, 128)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(4, 4, 120, 120), 32, 32)
+    grad = QLinearGradient(4, 4, 124, 124)
+    grad.setColorAt(0.0, QColor('#4f8cff'))
+    grad.setColorAt(1.0, QColor('#8b5cf6'))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QBrush(grad))
+    p.drawPath(path)
+    tri = QPainterPath()
+    tri.moveTo(51, 38)
+    tri.lineTo(97, 64)
+    tri.lineTo(51, 90)
+    tri.closeSubpath()
+    p.setPen(QPen(QColor('#ffffff'), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(QColor('#ffffff'))
+    p.drawPath(tri)
+    p.end()
+    return QIcon(pm)
+
+
 
 def ensure_menu_arrow():
     """生成菜单子项右侧箭头 PNG（供 QSS 引用）。"""
     try:
         os.makedirs(CFG_DIR, exist_ok=True)
-        if not os.path.isfile(MENU_ARROW):
-            pm = QPixmap(24, 24)
-            pm.fill(Qt.transparent)
-            p = QPainter(pm)
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(QPen(QColor('#9aa3b2'), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            path = QPainterPath(); path.moveTo(9, 5); path.lineTo(16, 12); path.lineTo(9, 19)
-            p.drawPath(path)
-            p.end()
-            pm.save(MENU_ARROW, 'PNG')
+        pm = QPixmap(24, 24)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(th('text_dim')), 2.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        path = QPainterPath(); path.moveTo(9, 5); path.lineTo(16, 12); path.lineTo(9, 19)
+        p.drawPath(path)
+        p.end()
+        pm.save(MENU_ARROW, 'PNG')
     except Exception:
         pass
     return MENU_ARROW.replace('\\', '/')
@@ -464,8 +642,8 @@ class AppMark(QWidget):
         path = QPainterPath()
         path.addRoundedRect(r, w * 0.27, w * 0.27)
         grad = QLinearGradient(0, 0, w, w)
-        grad.setColorAt(0.0, QColor('#4f8cff'))
-        grad.setColorAt(1.0, QColor('#8b5cf6'))
+        grad.setColorAt(0.0, QColor(th('accent')))
+        grad.setColorAt(1.0, QColor(th('accent2')))
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(grad))
         p.drawPath(path)
@@ -525,28 +703,28 @@ class IconButton(QPushButton):
         rect = QRectF(0, 0, w, h)
         if self._accent:
             if self.isDown():
-                bg = QColor('#3b74e0')
+                bg = QColor(th('accent_pressed'))
             elif self._hover:
-                bg = QColor('#6aa4ff')
+                bg = QColor(th('accent_hover'))
             else:
-                bg = QColor('#4f8cff')
+                bg = QColor(th('accent'))
             p.setPen(Qt.NoPen)
             p.setBrush(bg)
             p.drawEllipse(rect.adjusted(2, 2, -2, -2))
-            color = QColor('#ffffff')
+            color = QColor(th('on_accent'))
         elif self._danger and (self._hover or self.isDown()):
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor('#c93b40') if self.isDown() else QColor('#e5484d'))
+            p.setBrush(QColor(th('danger_pressed')) if self.isDown() else QColor(th('danger')))
             p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 9, 9)
             color = QColor('#ffffff')
         else:
             if self.isDown():
-                p.setPen(Qt.NoPen); p.setBrush(QColor('#273042'))
+                p.setPen(Qt.NoPen); p.setBrush(QColor(th('pressed_bg')))
                 p.drawRoundedRect(rect.adjusted(3, 3, -3, -3), 9, 9)
             elif self._hover:
-                p.setPen(Qt.NoPen); p.setBrush(QColor('#1e2430'))
+                p.setPen(Qt.NoPen); p.setBrush(QColor(th('hover_bg')))
                 p.drawRoundedRect(rect.adjusted(3, 3, -3, -3), 9, 9)
-            color = QColor('#6aa4ff') if self._active else QColor('#c9d1e0')
+            color = QColor(th('accent_text')) if self._active else QColor(th('text2'))
         r = QRectF((w - self._icon_px) / 2.0, (h - self._icon_px) / 2.0,
                    self._icon_px, self._icon_px)
         draw_icon(p, self._icon, r, color)
@@ -555,7 +733,7 @@ class IconButton(QPushButton):
 
 class ElidedLabel(QLabel):
     """中间省略的单行标签。"""
-    def __init__(self, text='', color='#8b919e', parent=None):
+    def __init__(self, text='', color=None, parent=None):
         super().__init__(parent)
         self._text = text
         self._color = color
@@ -572,7 +750,7 @@ class ElidedLabel(QLabel):
     def paintEvent(self, e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QColor(self._color))
+        p.setPen(QColor(self._color or th('text_dim')))
         fm = self.fontMetrics()
         txt = fm.elidedText(self._text, Qt.ElideMiddle, max(self.width() - 4, 10))
         p.drawText(self.rect().adjusted(2, 0, -2, 0), Qt.AlignVCenter | Qt.AlignLeft, txt)
@@ -651,26 +829,28 @@ class SeekBar(QWidget):
         x0, x1, cy = self._geom()
         W = max(x1 - x0, 1.0)
         active = self.hover or self.dragging
-        th = 6.0 if active else 4.0
-        r = th / 2.0
+        thick = 6.0 if active else 4.0
+        r = thick / 2.0
         p.setPen(Qt.NoPen)
 
-        p.setBrush(QColor('#2b303b'))
-        p.drawRoundedRect(QRectF(x0, cy - r, W, th), r, r)
+        p.setBrush(QColor(th('track')))
+        p.drawRoundedRect(QRectF(x0, cy - r, W, thick), r, r)
 
         fw = W * self.percent
         if fw > 0.3:
             grad = QLinearGradient(x0, 0, x0 + fw, 0)
-            grad.setColorAt(0.0, QColor('#4f8cff'))
-            grad.setColorAt(1.0, QColor('#8b5cf6'))
+            grad.setColorAt(0.0, QColor(th('accent')))
+            grad.setColorAt(1.0, QColor(th('accent2')))
             p.setBrush(QBrush(grad))
-            p.drawRoundedRect(QRectF(x0, cy - r, max(fw, th), th), r, r)
+            p.drawRoundedRect(QRectF(x0, cy - r, max(fw, thick), thick), r, r)
 
         if active:
             kx = x0 + fw
-            p.setBrush(QColor(79, 140, 255, 60))
+            ripple = QColor(th('accent'))
+            ripple.setAlpha(60)
+            p.setBrush(ripple)
             p.drawEllipse(QPointF(kx, cy), 9, 9)
-            p.setBrush(QColor('#ffffff'))
+            p.setBrush(QColor(th('knob')))
             p.drawEllipse(QPointF(kx, cy), 5.5, 5.5)
 
             if self.duration > 0 and self.hover_x is not None:
@@ -684,9 +864,9 @@ class SeekBar(QWidget):
                 px = max(2.0, min(w - tw - 2.0, self.hover_x - tw / 2.0))
                 pill = QRectF(px, 1, tw, 20)
                 p.setPen(Qt.NoPen)
-                p.setBrush(QColor('#232b3d'))
+                p.setBrush(QColor(th('card')))
                 p.drawRoundedRect(pill, 7, 7)
-                p.setPen(QColor('#ffffff'))
+                p.setPen(QColor(th('text')))
                 p.setFont(f)
                 p.drawText(pill, Qt.AlignCenter, label)
         p.end()
@@ -775,11 +955,11 @@ class PlaylistDelegate(QStyledItemDelegate):
 
         if selected or hovered:
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor('#1d2a44') if selected else QColor('#1a1f2a'))
+            painter.setBrush(QColor(th('selected')) if selected else QColor(th('hover_row')))
             painter.drawRoundedRect(inner, 8, 8)
         if selected:
             painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor('#4f8cff'))
+            painter.setBrush(QColor(th('accent')))
             painter.drawRoundedRect(QRectF(inner.left() + 2, inner.center().y() - 8, 3, 16), 1.5, 1.5)
 
         txt = index.data(Qt.DisplayRole) or ''
@@ -789,7 +969,7 @@ class PlaylistDelegate(QStyledItemDelegate):
         if tw > avail:
             off = self.offsets.get(row, [0.0, 0.0])[0]
 
-        color = '#ffffff' if selected else ('#e8eaed' if hovered else '#9aa3b2')
+        color = th('row_text_sel') if selected else (th('row_text_hover') if hovered else th('row_text'))
         painter.setPen(QColor(color))
         painter.setFont(self._font)
         tx = inner.left() + 16.0
@@ -839,29 +1019,7 @@ class SpeedPopup(QWidget):
         self.setObjectName('speedpop')
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setFixedWidth(350)
-        self.setStyleSheet("""
-        #speedpop { background: transparent; }
-        #speedcard { background: #171b24; border: 1px solid #2b303b; border-radius: 12px; }
-        #spdtitle { color: #e8eaed; font-size: 13px; font-weight: 600; }
-        #spdspin { background: #0f1115; color: #6aa4ff; border: 1px solid #2b303b;
-            border-radius: 7px; padding: 3px 7px; font-size: 13px; font-weight: 600; }
-        #spdspin:focus { border-color: #4f8cff; }
-        #spdspin::up-button, #spdspin::down-button { width: 0px; border: none; }
-        #spdslider { height: 20px; }
-        #spdslider::groove:horizontal { height: 5px; background: #2b303b; border-radius: 2px; }
-        #spdslider::sub-page:horizontal { background: #4f8cff; border-radius: 2px; }
-        #spdslider::handle:horizontal { background: #ffffff; width: 14px; height: 14px;
-            margin: -5px 0; border-radius: 7px; }
-        #spdchip { background: #1c212b; color: #9aa3b2; border: 1px solid #2b303b;
-            border-radius: 7px; padding: 2px 0; font-size: 11px; }
-        #spdchip:hover { color: #e8eaed; border-color: #3d4759; }
-        #spdchip:checked { background: #1e3050; color: #6aa4ff; border-color: #4f8cff; }
-        #spdbtn { background: #1c212b; color: #c9d1e0; border: 1px solid #2b303b;
-            border-radius: 7px; padding: 4px 0; font-size: 12px; }
-        #spdbtn:hover { border-color: #4f8cff; color: #ffffff; }
-        #spdbtn:pressed { background: #273042; }
-        #spdhint { color: #6f7787; font-size: 11px; }
-        """)
+        self.apply_theme()
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         card = QFrame()
@@ -943,6 +1101,33 @@ class SpeedPopup(QWidget):
         hint = QLabel('拖动滑块无级调节 · 也可在右上角直接输入精确倍速')
         hint.setObjectName('spdhint')
         v.addWidget(hint)
+
+    SPEED_QSS = '''
+        #speedpop { background: transparent; }
+        #speedcard { background: $card; border: 1px solid $border2; border-radius: 12px; }
+        #spdtitle { color: $text; font-size: 13px; font-weight: 600; }
+        #spdspin { background: $input; color: $accent_text; border: 1px solid $border2;
+            border-radius: 7px; padding: 3px 7px; font-size: 13px; font-weight: 600; }
+        #spdspin:focus { border-color: $accent; }
+        #spdspin::up-button, #spdspin::down-button { width: 0px; border: none; }
+        #spdslider { height: 20px; }
+        #spdslider::groove:horizontal { height: 5px; background: $track; border-radius: 2px; }
+        #spdslider::sub-page:horizontal { background: $accent; border-radius: 2px; }
+        #spdslider::handle:horizontal { background: $knob; width: 14px; height: 14px;
+            margin: -5px 0; border-radius: 7px; }
+        #spdchip { background: $card2; color: $row_text; border: 1px solid $border2;
+            border-radius: 7px; padding: 2px 0; font-size: 11px; }
+        #spdchip:hover { color: $text; border-color: $border3; }
+        #spdchip:checked { background: $accent_soft; color: $accent_text; border-color: $accent; }
+        #spdbtn { background: $card2; color: $text2; border: 1px solid $border2;
+            border-radius: 7px; padding: 4px 0; font-size: 12px; }
+        #spdbtn:hover { border-color: $accent; color: $text; }
+        #spdbtn:pressed { background: $pressed_bg; }
+        #spdhint { color: $text_muted; font-size: 11px; }
+        '''
+
+    def apply_theme(self):
+        self.setStyleSheet(Template(self.SPEED_QSS).substitute(theme_tokens()))
 
     def sync_from_window(self):
         self._sync = True
@@ -1032,26 +1217,35 @@ class VideoSurface(QWidget):
 
 
 # ============================================================ 对话框样式
-DARK_DIALOG_QSS = """
-QDialog { background: #12151b; color: #e8eaed; }
-QLabel { color: #e8eaed; font-size: 13px; }
-QPushButton { background: #1c212b; color: #e8eaed; border: 1px solid #2b303b;
+DIALOG_QSS_TEMPLATE = """
+QDialog { background: $panel; color: $text; }
+QLabel { color: $text; font-size: 13px; }
+QPushButton { background: $card2; color: $text; border: 1px solid $border2;
     border-radius: 8px; padding: 6px 14px; font-size: 12px; }
-QPushButton:hover { border-color: #4f8cff; color: #ffffff; }
-QPushButton:pressed { background: #273042; }
-QPushButton:disabled { color: #5b6270; border-color: #232833; }
-QComboBox, QLineEdit { background: #0f1115; color: #e8eaed; border: 1px solid #2b303b;
+QPushButton:hover { border-color: $accent; color: $text; }
+QPushButton:pressed { background: $pressed_bg; }
+QPushButton:disabled { color: $text_disabled; border-color: $border; }
+QComboBox, QLineEdit { background: $input; color: $text; border: 1px solid $border2;
     border-radius: 7px; padding: 4px 8px; font-size: 12px; }
-QComboBox:focus, QLineEdit:focus { border-color: #4f8cff; }
-QListWidget { background: #0f1115; border: 1px solid #2b303b; border-radius: 8px; font-size: 12px; }
+QComboBox:focus, QLineEdit:focus { border-color: $accent; }
+QComboBox QAbstractItemView { background: $menu_bg; color: $text; selection-background-color: $menu_sel;
+    border: 1px solid $border2; }
+QListWidget { background: $input; border: 1px solid $border2; border-radius: 8px; font-size: 12px;
+    color: $text; }
 QListWidget::item { padding: 6px 8px; border-radius: 5px; }
-QListWidget::item:selected { background: #243049; color: #ffffff; }
-QListWidget::item:hover { background: #1a1f2a; }
-QProgressBar { border: 1px solid #2b303b; border-radius: 6px; background: #0f1115;
-    height: 14px; text-align: center; color: #e8eaed; font-size: 11px; }
-QProgressBar::chunk { background: #4f8cff; border-radius: 5px; }
-QCheckBox { color: #e8eaed; spacing: 6px; }
+QListWidget::item:selected { background: $menu_sel; color: $text; }
+QListWidget::item:hover { background: $hover_row; }
+QProgressBar { border: 1px solid $border2; border-radius: 6px; background: $input;
+    height: 14px; text-align: center; color: $text; font-size: 11px; }
+QProgressBar::chunk { background: $accent; border-radius: 5px; }
+QCheckBox { color: $text; spacing: 6px; }
+QMenu { background: $menu_bg; color: $text; border: 1px solid $border2; }
+QMenu::item:selected { background: $menu_sel; }
 """
+
+
+def dialog_qss(extra=''):
+    return Template(DIALOG_QSS_TEMPLATE + extra).substitute(theme_tokens())
 
 
 # ============================================================ 在线字幕（射手网）
@@ -1120,7 +1314,7 @@ class SubtitleOnlineDialog(QDialog):
         self._auto_started = False
         self.setWindowTitle('在线搜索字幕（射手网）')
         self.setMinimumWidth(580)
-        self.setStyleSheet(DARK_DIALOG_QSS)
+        self.setStyleSheet(dialog_qss())
 
         v = QVBoxLayout(self)
         v.setContentsMargins(16, 14, 16, 14)
@@ -1144,7 +1338,7 @@ class SubtitleOnlineDialog(QDialog):
         v.addLayout(row)
 
         self.status = QLabel('准备搜索…')
-        self.status.setStyleSheet('color:#8b919e; font-size:12px;')
+        self.status.setStyleSheet('color:%s; font-size:12px;' % th('text_dim'))
         self.status.setWordWrap(True)
         v.addWidget(self.status)
 
@@ -1301,7 +1495,7 @@ class SubtitleOnlineDialog(QDialog):
         try:
             self.win.apply_subtitle_file(path)
             self.status.setText('已下载并加载：%s' % payload.get('name'))
-            self.status.setStyleSheet('color:#6fbf73; font-size:12px;')
+            self.status.setStyleSheet('color:%s; font-size:12px;' % th('ok'))
         except Exception as ex:
             self.status.setText('字幕已下载但加载失败：%s' % ex)
 
@@ -1314,16 +1508,16 @@ class EqualizerDialog(QDialog):
         super().__init__(win)
         self.win = win
         self.setWindowTitle('均衡器')
-        self.setStyleSheet(DARK_DIALOG_QSS + """
+        self.setStyleSheet(dialog_qss("""
         #eqslider { width: 26px; }
-        #eqslider::groove:vertical { width: 5px; background: #2b303b; border-radius: 2px; }
-        #eqslider::sub-page:vertical { background: #2b303b; border-radius: 2px; }
-        #eqslider::add-page:vertical { background: #4f8cff; border-radius: 2px; }
-        #eqslider::handle:vertical { background: #ffffff; width: 14px; height: 14px;
+        #eqslider::groove:vertical { width: 5px; background: $track; border-radius: 2px; }
+        #eqslider::sub-page:vertical { background: $track; border-radius: 2px; }
+        #eqslider::add-page:vertical { background: $accent; border-radius: 2px; }
+        #eqslider::handle:vertical { background: $knob; width: 14px; height: 14px;
             margin: 0 -5px; border-radius: 7px; }
-        #eqval { color: #8b919e; font-size: 11px; font-family: Consolas, monospace; }
-        #eqfreq { color: #8b919e; font-size: 11px; }
-        """)
+        #eqval { color: $text_dim; font-size: 11px; font-family: Consolas, monospace; }
+        #eqfreq { color: $text_dim; font-size: 11px; }
+        """))
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(140)
@@ -1386,7 +1580,7 @@ class EqualizerDialog(QDialog):
         bottom.addWidget(btn_reset)
         bottom.addStretch(1)
         lbl_hint = QLabel('拖动滑块实时生效，开关关闭即移除滤波')
-        lbl_hint.setStyleSheet('color:#6f7787; font-size:11px;')
+        lbl_hint.setStyleSheet('color:%s; font-size:11px;' % th('text_muted'))
         bottom.addWidget(lbl_hint)
         btn_close = QPushButton('关闭')
         btn_close.clicked.connect(self.close)
@@ -1400,7 +1594,7 @@ class EqualizerDialog(QDialog):
         for s, val in self.sliders:
             v = s.value()
             val.setText(('%+d' % v) if v else '0')
-            val.setStyleSheet('color:#6aa4ff;' if v else 'color:#8b919e;')
+            val.setStyleSheet(('color:%s;' % th('accent_text')) if v else ('color:%s;' % th('text_dim')))
 
     def _sync_preset_combo(self):
         gains = [s.value() for s, _ in self.sliders]
@@ -1468,7 +1662,7 @@ class TranscodeDialog(QDialog):
         self._canceled = False
         self.setWindowTitle('转码 / 转换格式')
         self.setMinimumWidth(560)
-        self.setStyleSheet(DARK_DIALOG_QSS)
+        self.setStyleSheet(dialog_qss())
 
         v = QVBoxLayout(self)
         v.setContentsMargins(18, 16, 18, 16)
@@ -1513,7 +1707,7 @@ class TranscodeDialog(QDialog):
 
         self.status = QLabel('选择格式后点击“开始转码”')
         self.status.setWordWrap(True)
-        self.status.setStyleSheet('color:#8b919e; font-size:12px;')
+        self.status.setStyleSheet('color:%s; font-size:12px;' % th('text_dim'))
         v.addWidget(self.status)
 
         bottom = QHBoxLayout()
@@ -1603,7 +1797,7 @@ class TranscodeDialog(QDialog):
         self._canceled = False
         self.bar.setVisible(True)
         self.bar.setRange(0, 0)
-        self.status.setStyleSheet('color:#6aa4ff; font-size:12px;')
+        self.status.setStyleSheet('color:%s; font-size:12px;' % th('accent_text'))
         self.status.setText('正在转码…（可点“取消转码”中止）')
         self.btn_start.setEnabled(False)
         self.btn_open.setVisible(False)
@@ -1645,7 +1839,7 @@ class TranscodeDialog(QDialog):
         self.btn_close.clicked.disconnect()
         self.btn_close.clicked.connect(self.close)
         if self._canceled:
-            self.status.setStyleSheet('color:#8b919e; font-size:12px;')
+            self.status.setStyleSheet('color:%s; font-size:12px;' % th('text_dim'))
             self.status.setText('已取消转码。')
             try:
                 if os.path.isfile(self.out):
@@ -1654,7 +1848,7 @@ class TranscodeDialog(QDialog):
                 pass
         elif rc == 0 and os.path.isfile(self.out) and os.path.getsize(self.out) > 0:
             mb = os.path.getsize(self.out) / 1048576.0
-            self.status.setStyleSheet('color:#6fbf73; font-size:12px;')
+            self.status.setStyleSheet('color:%s; font-size:12px;' % th('ok'))
             self.status.setText('转换完成：%s（%.2f MB）' % (self.out, mb))
             self.btn_open.setVisible(True)
         else:
@@ -1664,7 +1858,7 @@ class TranscodeDialog(QDialog):
                     err = f.read().decode('utf-8', 'replace').strip().splitlines()[-1] if f else ''
             except Exception:
                 pass
-            self.status.setStyleSheet('color:#e5484d; font-size:12px;')
+            self.status.setStyleSheet('color:%s; font-size:12px;' % th('danger'))
             self.status.setText('转换失败（退出码 %s）%s' % (rc, ('：' + err) if err else ''))
         self.proc = None
 
@@ -1741,14 +1935,16 @@ class EdgeGrip(QWidget):
 
 
 # ============================================================ 主窗口
-class PlayerWindow(QMainWindow):
+class PlayerWindow(FluentWindow):
     stateChanged = Signal(dict)
 
     def __init__(self, initial_files=None):
         super().__init__()
-        self.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+        # 关闭 Mica 云母背景：本机切换深浅主题时 DWM 背景不跟随，改用 Fluent 自带纯色背景更稳定
+        self.setMicaEffectEnabled(False)
+        self.setObjectName('mainwin')
         self.setWindowTitle(APP_NAME)
-        self.resize(1200, 760)
+        self.resize(1240, 790)
         self.setMinimumSize(900, 580)
         self.setAcceptDrops(True)
         self._pl_was_visible = True
@@ -1785,6 +1981,12 @@ class PlayerWindow(QMainWindow):
         self._vol_lock = False
         self._eof_prev = False
         self._pending_files = list(initial_files or [])
+        self._theme_key = 'auto'
+        set_fluent_theme(FluentTheme.AUTO, save=False)
+        try:
+            fluent_config.themeChanged.connect(self._on_theme_changed)
+        except Exception:
+            pass
 
         # 全屏底栏自动隐藏
         self._fs_last_cursor = None
@@ -1797,7 +1999,11 @@ class PlayerWindow(QMainWindow):
             app.installEventFilter(self)
 
         self._build_ui()
-        self._make_grips()
+        # Qt 在无边框 FluentWindow 下不会给原生子窗口定位，定时把承载页面的原生容器对齐到页面区域
+        self._native_fix_timer = QTimer(self)
+        self._native_fix_timer.setInterval(120)
+        self._native_fix_timer.timeout.connect(self._sync_native_view)
+        self._native_fix_timer.start()
         self._install_shortcuts()
         self.stateChanged.connect(self._apply_state, Qt.QueuedConnection)
 
@@ -1808,66 +2014,38 @@ class PlayerWindow(QMainWindow):
 
     # -------------------------- UI --------------------------
     def _build_ui(self):
-        root = QWidget()
-        self.setCentralWidget(root)
-        v = QVBoxLayout(root)
+        page = QWidget()
+        page.setObjectName('playerPage')
+        page.setAttribute(Qt.WA_StyledBackground, True)
+        self.page = page
+        v = QVBoxLayout(page)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
 
-        # ---- 顶栏（无边框，自绘标题栏） ----
-        top = TitleBar(self)
-        self.topbar = top
-        top.setObjectName('topbar')
-        top.setFixedHeight(54)
-        tl = QHBoxLayout(top)
-        tl.setContentsMargins(14, 0, 8, 0)
-        tl.setSpacing(9)
-        mark = AppMark(24)
-        mark.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        tl.addWidget(mark)
-        brand = QLabel('影音播放器')
-        brand.setObjectName('brand')
-        brand.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        tl.addWidget(brand)
-        sep = QLabel('·')
-        sep.setObjectName('dot')
-        sep.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        tl.addWidget(sep)
-        self.title_lbl = ElidedLabel('未打开文件')
-        self.title_lbl.setObjectName('filetitle')
-        self.title_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        tl.addWidget(self.title_lbl, 1)
-        self.rec_lbl = QLabel('● 录制中')
-        self.rec_lbl.setObjectName('reclabel')
-        self.rec_lbl.setVisible(False)
-        self.rec_lbl.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        tl.addWidget(self.rec_lbl)
-        self.btn_open = QPushButton(' 打开文件')
-        self.btn_open.setObjectName('topbtn')
-        self.btn_open.setIcon(make_qicon('folder', '#c9d1e0', 16))
-        self.btn_open.setIconSize(QSize(16, 16))
-        self.btn_open.setCursor(Qt.PointingHandCursor)
+        # ---- 标题栏操作区（FluentTitleBar 提供图标/标题/窗口按钮/Mica） ----
+        tb = self.titleBar
+        tb.hBoxLayout.insertSpacing(2, 12)
+        self.btn_open = TransparentPushButton(FluentIcon.FOLDER, '打开文件', tb)
         self.btn_open.setToolTip('打开文件 (Ctrl+O)')
         self.btn_open.clicked.connect(self.open_dialog)
-        tl.addWidget(self.btn_open)
-        self.btn_pl_toggle = IconButton('playlist', 34, 18, tooltip='播放列表 (Ctrl+P)')
-        self.btn_pl_toggle.setCheckable(False)
+        tb.hBoxLayout.insertWidget(3, self.btn_open, 0, Qt.AlignVCenter)
+        self.btn_pl_toggle = TransparentToolButton(FluentIcon.MENU, tb)
+        self.btn_pl_toggle.setToolTip('显示 / 隐藏播放列表 (Ctrl+P)')
         self.btn_pl_toggle.clicked.connect(self.toggle_playlist)
-        tl.addWidget(self.btn_pl_toggle)
-        tl.addSpacing(6)
-        self.btn_min = IconButton('minimize', 34, 16, tooltip='最小化')
-        self.btn_min.clicked.connect(self.showMinimized)
-        tl.addWidget(self.btn_min)
-        self.btn_max = IconButton('maximize', 34, 16, tooltip='最大化')
-        self.btn_max.clicked.connect(self.toggle_max)
-        tl.addWidget(self.btn_max)
-        self.btn_close = IconButton('close', 34, 16, tooltip='关闭', danger=True)
-        self.btn_close.clicked.connect(self.close)
-        tl.addWidget(self.btn_close)
-        v.addWidget(top)
+        tb.hBoxLayout.insertWidget(4, self.btn_pl_toggle, 0, Qt.AlignVCenter)
+        self.rec_lbl = QLabel('● 录制中', tb)
+        self.rec_lbl.setObjectName('reclabel')
+        self.rec_lbl.setVisible(False)
+        tb.hBoxLayout.insertWidget(5, self.rec_lbl, 0, Qt.AlignVCenter)
+        self.btn_theme = TransparentToolButton(FluentIcon.CONSTRACT, tb)
+        self.btn_theme.setToolTip('切换浅色 / 深色主题')
+        self.btn_theme.clicked.connect(self._toggle_light_dark)
+        tb.hBoxLayout.insertWidget(6, self.btn_theme, 0, Qt.AlignVCenter)
 
         # ---- 主体 ----
         body = QWidget()
+        body.setObjectName('playerBody')
+        body.setAttribute(Qt.WA_StyledBackground, True)
         bl = QHBoxLayout(body)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(0)
@@ -1891,12 +2069,14 @@ class PlayerWindow(QMainWindow):
         # 播放列表面板
         self.pl_panel = QFrame()
         self.pl_panel.setObjectName('plpanel')
+        self.pl_panel.setAttribute(Qt.WA_StyledBackground, True)
         self.pl_panel.setFixedWidth(300)
         plv = QVBoxLayout(self.pl_panel)
         plv.setContentsMargins(0, 0, 0, 0)
         plv.setSpacing(0)
 
         head = QWidget()
+        head.setObjectName('plheadwrap')
         hl = QHBoxLayout(head)
         hl.setContentsMargins(16, 10, 8, 6)
         hl.setSpacing(6)
@@ -1941,6 +2121,7 @@ class PlayerWindow(QMainWindow):
         # ---- 底栏 ----
         bottom = QFrame()
         bottom.setObjectName('bottombar')
+        bottom.setAttribute(Qt.WA_StyledBackground, True)
         self.bottombar = bottom
         bv = QVBoxLayout(bottom)
         bv.setContentsMargins(16, 2, 16, 10)
@@ -1979,11 +2160,12 @@ class PlayerWindow(QMainWindow):
         self.btn_mute = IconButton('volume', 36, 18, tooltip='静音 (M)')
         self.btn_mute.clicked.connect(self.toggle_mute)
         row.addWidget(self.btn_mute)
-        self.vol = QSlider(Qt.Horizontal)
+        self.vol = FluentSlider()
+        self.vol.setOrientation(Qt.Horizontal)
         self.vol.setObjectName('vol')
         self.vol.setRange(0, 100)
         self.vol.setValue(100)
-        self.vol.setFixedWidth(104)
+        self.vol.setFixedWidth(112)
         self.vol.setCursor(Qt.PointingHandCursor)
         self.vol.valueChanged.connect(self.set_volume)
         row.addWidget(self.vol)
@@ -2016,57 +2198,106 @@ class PlayerWindow(QMainWindow):
         bv.addLayout(row)
         v.addWidget(bottom)
 
+        # ---- 注册为唯一页面，隐藏左侧导航（纯播放器界面） ----
+        self.addSubInterface(page, FluentIcon.PLAY, '播放', isTransparent=True)
+        self.navigationInterface.hide()
         self._apply_style()
         self._apply_loop_ui()
 
+    def _sync_native_view(self):
+        """把承载页面的原生容器对齐到页面区域。
+
+        QFluentWidgets 的 FluentWindow 是无边框窗口，Qt 6.12 下由 WA_NativeWindow
+        触发的原生子窗口链不会被自动定位（会停在屏幕中间固定坐标），导致视频区/mpv
+        显示错位。这里把视频窗口所在的原生容器根节点按页面实际矩形摆正。
+        """
+        try:
+            import win32gui
+            main = int(self.winId())
+            page = self.page
+            if not page.isVisible() or page.width() < 10 or page.height() < 10:
+                return
+            tl = page.mapToGlobal(QPoint(0, 0))
+            mx, my = win32gui.ClientToScreen(main, (0, 0))
+            want = (tl.x() - mx, tl.y() - my, page.width(), page.height())
+            cur = int(self.video.winId())
+            guard = 0
+            while guard < 12:
+                guard += 1
+                par = win32gui.GetParent(cur)
+                if not par or par == main:
+                    break
+                cur = par
+            if not cur or win32gui.GetParent(cur) != main:
+                return
+            porg = win32gui.ClientToScreen(main, (0, 0))
+            r = win32gui.GetWindowRect(cur)
+            now = (r[0] - porg[0], r[1] - porg[1], r[2] - r[0], r[3] - r[1])
+            if now != want:
+                win32gui.SetWindowPos(cur, 0, want[0], want[1], want[2], want[3], 0x0004 | 0x0010)
+            # 标题栏本身也是原生窗口，同样对齐
+            tb = self.titleBar
+            if tb is not None and tb.isVisible():
+                tbh = int(tb.winId())
+                tl2 = tb.mapToGlobal(QPoint(0, 0))
+                want2 = (tl2.x() - mx, tl2.y() - my, tb.width(), tb.height())
+                r2 = win32gui.GetWindowRect(tbh)
+                now2 = (r2[0] - mx, r2[1] - my, r2[2] - r2[0], r2[3] - r2[1])
+                if now2 != want2:
+                    win32gui.SetWindowPos(tbh, 0, want2[0], want2[1], want2[2], want2[3], 0x0004 | 0x0010)
+        except Exception:
+            pass
+
     def _apply_style(self):
-        self.setStyleSheet("""
-        QMainWindow, QWidget { background: #0f1115; color: #e8eaed;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; font-size: 13px; }
-        #topbar { background: #12151b; border-bottom: 1px solid #232833; }
-        #brand { font-size: 15px; font-weight: 600; }
-        #dot { color: #3a4150; }
-        #filetitle { color: #8b919e; font-size: 12px; }
-        #reclabel { color: #e5484d; font-size: 12px; font-weight: 600; padding: 0 6px; }
-        #topbtn { background: transparent; border: none; color: #c9d1e0; padding: 6px 10px;
-            border-radius: 8px; font-size: 12px; }
-        #topbtn:hover { background: #1e2430; color: #ffffff; }
-        #video { background: #000; }
-        #plpanel { background: #12151b; border-left: 1px solid #232833; }
-        #plhead { font-weight: 600; font-size: 13px; }
-        #plcount { color: #6f7787; font-size: 12px; }
-        #pllist { background: transparent; border: none; outline: none; padding: 0 2px 6px 2px; }
-        #plhint { color: #565d6c; font-size: 12px; padding: 24px 16px; }
-        #bottombar { background: #12151b; border-top: 1px solid #232833; }
-        #time { color: #e8eaed; font-size: 12px; font-variant-numeric: tabular-nums; }
-        #timemuted { color: #8b919e; font-size: 12px; font-variant-numeric: tabular-nums; }
-        #speedbtn { background: transparent; border: 1px solid #2b303b; color: #c9d1e0;
-            border-radius: 10px; padding: 0 10px; font-size: 12px; }
-        #speedbtn:hover { border-color: #4f8cff; color: #ffffff; }
-        #vol { height: 18px; }
-        #vol::groove:horizontal { height: 4px; background: #2b303b; border-radius: 2px; }
-        #vol::sub-page:horizontal { background: #4f8cff; border-radius: 2px; }
-        #vol::handle:horizontal { background: #ffffff; width: 12px; height: 12px;
-            margin: -4px 0; border-radius: 6px; }
-        QScrollBar:vertical { background: transparent; width: 8px; margin: 2px 0; }
-        QScrollBar::handle:vertical { background: #2f3542; border-radius: 4px; min-height: 30px; }
-        QScrollBar::handle:vertical:hover { background: #414a5c; }
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
-        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
-        QMenu { background: #171b24; color: #e8eaed; border: 1px solid #2b303b;
-            border-radius: 8px; padding: 6px; }
-        QMenu::item { padding: 7px 26px 7px 12px; border-radius: 6px; color: #e8eaed; }
-        QMenu::item:selected { background: #243049; color: #ffffff; }
-        QMenu::item:disabled { color: #5b6270; }
-        QMenu::right-arrow { image: url(__ARROW__); width: 12px; height: 12px; padding-right: 4px; }
-        QMenu::separator { height: 1px; background: #2b303b; margin: 6px 8px; }
-        QMenu::indicator { width: 0px; height: 0px; }
-        QToolTip { background: #1c212b; color: #e8eaed; border: 1px solid #2f3644;
-            padding: 4px 8px; font-size: 12px; }
-        QMessageBox { background: #12151b; }
-        """)
-        # 把生成的子菜单箭头图标 URL 填进样式表
-        self.setStyleSheet(self.styleSheet().replace('__ARROW__', ensure_menu_arrow()))
+        c = _fluent_theme_dict()
+        self.setStyleSheet('''
+        #playerPage, #playerBody, #plpanel, #plheadwrap, #bottombar, #pllist { background: transparent; }
+        #plpanel { border-left: 1px solid %(border)s; }
+        #bottombar { border-top: 1px solid %(border)s; }
+        #plhead { color: %(text)s; font-weight: 600; font-size: 13px; }
+        #plcount { color: %(text_muted)s; font-size: 12px; }
+        #plhint { color: %(text_faint)s; font-size: 12px; padding: 24px 16px; }
+        #time { color: %(text)s; font-size: 12px; font-variant-numeric: tabular-nums; }
+        #timemuted { color: %(text_dim)s; font-size: 12px; font-variant-numeric: tabular-nums; }
+        #reclabel { color: %(danger)s; font-size: 12px; font-weight: 600; padding-left: 4px; }
+        #speedbtn { background: transparent; border: 1px solid %(border2)s; color: %(text2)s;
+            border-radius: 8px; padding: 0 10px; font-size: 12px; }
+        #speedbtn:hover { border-color: %(accent)s; color: %(text)s; }
+        #pllist { border: none; outline: none; padding: 0 2px 6px 2px; }
+        ''' % c)
+        if self.speed_popup is not None:
+            try:
+                self.speed_popup.apply_theme()
+            except Exception:
+                pass
+        for w in self.findChildren(QWidget):
+            w.update()
+        self.update()
+
+    def _toggle_light_dark(self):
+        self.set_theme_choice('light' if isDarkTheme() else 'dark')
+
+    def _on_theme_changed(self, *args):
+        try:
+            self._apply_style()
+        except Exception:
+            pass
+
+    def apply_theme(self, key, save=True):
+        # 切换主题：auto=跟随系统，light=浅色，dark=深色（兼容旧主题键名）
+        mapping = {'auto': FluentTheme.AUTO, 'system': FluentTheme.AUTO,
+                   'light': FluentTheme.LIGHT, 'dark': FluentTheme.DARK,
+                   'win11_light': FluentTheme.LIGHT, 'win11_dark': FluentTheme.DARK,
+                   'oled': FluentTheme.DARK, 'warm': FluentTheme.LIGHT}
+        theme = mapping.get(key, FluentTheme.AUTO)
+        self._theme_key = {FluentTheme.AUTO: 'auto', FluentTheme.LIGHT: 'light', FluentTheme.DARK: 'dark'}[theme]
+        set_fluent_theme(theme, save=False)
+        self._on_theme_changed()
+        if save:
+            self._save_settings()
+
+    def set_theme_choice(self, key):
+        self.apply_theme(key, save=True)
 
     # -------------------------- 快捷键 --------------------------
     def _install_shortcuts(self):
@@ -2134,6 +2365,7 @@ class PlayerWindow(QMainWindow):
                 'recent': self.recent[:12],
                 'eq_gains': [int(x) for x in self._eq_gains],
                 'eq_enabled': bool(self._eq_enabled),
+                'theme': self._theme_key,
             }
             with open(CFG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(data, f, ensure_ascii=False, indent=1)
@@ -2141,6 +2373,9 @@ class PlayerWindow(QMainWindow):
             pass
 
     def _restore_state(self, st):
+        tkey = st.get('theme')
+        if isinstance(tkey, str):
+            self.apply_theme(tkey, save=False)
         self._vol_lock = True
         self.vol.setValue(int(st.get('volume', 100)))
         self._vol_lock = False
@@ -2309,10 +2544,8 @@ class PlayerWindow(QMainWindow):
         path = s.get('path') or ''
         if path:
             base = entry_title(path)
-            self.title_lbl.setText(base)
             self.setWindowTitle('%s - %s' % (APP_NAME, base))
         else:
-            self.title_lbl.setText('未打开文件')
             self.setWindowTitle(APP_NAME)
             self.btn_play.set_icon('play')
             self.lbl_cur.setText('00:00')
@@ -2451,7 +2684,6 @@ class PlayerWindow(QMainWindow):
             self.pl_list.setCurrentRow(i)
         self.pl_list.viewport().update()
         base = entry_title(entry)
-        self.title_lbl.setText(base)
         self.setWindowTitle('%s - %s' % (APP_NAME, base))
 
     def _random_other(self):
@@ -2944,10 +3176,9 @@ class PlayerWindow(QMainWindow):
         self.nudge_volume(5 * steps)
 
     def _exec_menu_clamped(self, m, gp):
-        m.ensurePolished()
-        hint = m.sizeHint()
-        w = max(hint.width(), 220)
-        h = hint.height()
+        m.adjustSize()
+        w = max(m.width(), 220)
+        h = m.height()
         scr = QApplication.screenAt(gp) or QApplication.primaryScreen()
         g = scr.availableGeometry()
         x = max(g.left() + 4, min(gp.x(), g.right() - w - 4))
@@ -3119,11 +3350,11 @@ class PlayerWindow(QMainWindow):
             return
         row = idx.row()
         self.pl_list.setCurrentRow(row)
-        m = QMenu(self)
+        m = RoundMenu('', self)
 
         def add(txt, fn):
-            a = m.addAction(txt)
-            a.triggered.connect(lambda checked=False, f=fn: self._safe(f))
+            a = Action(txt, triggered=lambda checked=False, f=fn: self._safe(f))
+            m.addAction(a)
             return a
 
         entry = self.playlist[row] if 0 <= row < len(self.playlist) else ''
@@ -3227,7 +3458,8 @@ class PlayerWindow(QMainWindow):
             self._pl_was_visible = self.pl_panel.isVisible()
             self._fullscreen = True
             self.pl_panel.setVisible(False)
-            self.topbar.setVisible(False)
+            self.titleBar.hide()
+            self.widgetLayout.setContentsMargins(0, 0, 0, 0)
             self.showFullScreen()
             self.btn_full.set_icon('fullscreen_exit')
             self.btn_full.setToolTip('退出全屏 (F)')
@@ -3243,7 +3475,9 @@ class PlayerWindow(QMainWindow):
             self._fullscreen = False
             self._fs_hide_timer.stop()
             self.bottombar.setVisible(True)
-            self.topbar.setVisible(True)
+            self.widgetLayout.setContentsMargins(0, 48, 0, 0)
+            self.titleBar.show()
+            self.titleBar.raise_()
             self.pl_panel.setVisible(self._pl_was_visible)
             self.showNormal()
             self.btn_full.set_icon('fullscreen')
@@ -3279,7 +3513,7 @@ class PlayerWindow(QMainWindow):
 
     def eventFilter(self, obj, event):
         # 全屏时任何鼠标操作（移动/点击/滚轮）都重新显示底栏
-        if self._fullscreen and event.type() in (QEvent.MouseMove, QEvent.MouseButtonPress,
+        if getattr(self, '_fullscreen', False) and event.type() in (QEvent.MouseMove, QEvent.MouseButtonPress,
                                                  QEvent.MouseButtonRelease, QEvent.Wheel):
             self._fs_show_controls()
         return super().eventFilter(obj, event)
@@ -3314,11 +3548,16 @@ class PlayerWindow(QMainWindow):
         self._refresh_playlist()
 
     def _build_main_menu(self):
-        m = QMenu(self)
+        m = RoundMenu('', self)
+
+        def sub(menu, title):
+            s2 = RoundMenu(title, self)
+            menu.addMenu(s2)
+            return s2
 
         def add(menu, text, fn):
-            a = menu.addAction(text)
-            a.triggered.connect(lambda checked=False, f=fn: self._safe(f))
+            a = Action(text, triggered=lambda checked=False, f=fn: self._safe(f))
+            menu.addAction(a)
             return a
 
         def mark(cond):
@@ -3327,7 +3566,7 @@ class PlayerWindow(QMainWindow):
         tracks = self._prop('track-list', []) or []
 
         # ---- 文件 ----
-        filem = m.addMenu('文件')
+        filem = sub(m, '文件')
         add(filem, '打开文件…', self.open_dialog)
         add(filem, '打开文件夹…', self.open_folder)
         add(filem, '打开文件夹（含子文件夹）…', self.open_folder_deep)
@@ -3339,7 +3578,7 @@ class PlayerWindow(QMainWindow):
         add(filem, '打开录制文件夹', self.open_record_dir)
         add(filem, '转码 / 转换格式…', self.transcode_dialog)
         filem.addSeparator()
-        rec = filem.addMenu('最近播放')
+        rec = sub(filem, '最近播放')
         if self.recent:
             for r in self.recent[:12]:
                 add(rec, entry_title(r), lambda r=r: self.open_recent(r))
@@ -3356,7 +3595,7 @@ class PlayerWindow(QMainWindow):
         add(filem, '复制当前文件路径', self.copy_current_path)
 
         # ---- 播放控制 ----
-        play = m.addMenu('播放控制')
+        play = sub(m, '播放控制')
         add(play, '播放 / 暂停（空格）', self.toggle_pause)
         add(play, '停止', self.stop_play)
         add(play, '从头重播', self.replay_current)
@@ -3376,7 +3615,7 @@ class PlayerWindow(QMainWindow):
         add(play, '跳转到时间…（Ctrl+G）', self.jump_time_dialog)
 
         # ---- 播放模式 ----
-        mode = m.addMenu('播放模式')
+        mode = sub(m, '播放模式')
         for i, name in enumerate(LOOP_NAMES):
             add(mode, mark(self.loop_mode == i) + name, lambda i=i: self.set_loop_mode(i))
         mode.addSeparator()
@@ -3390,7 +3629,7 @@ class PlayerWindow(QMainWindow):
         add(mode, '反转当前列表顺序', self.reverse_playlist)
 
         # ---- 播放速度 ----
-        spd = m.addMenu('播放速度')
+        spd = sub(m, '播放速度')
         add(spd, '无级调速面板…', lambda: QTimer.singleShot(0, self.open_speed_popup))
         spd.addSeparator()
         for sp in self.speeds:
@@ -3404,14 +3643,14 @@ class PlayerWindow(QMainWindow):
         add(spd, '恢复 1×（Backspace）', self.reset_speed)
 
         # ---- 画面 ----
-        vid = m.addMenu('画面')
-        asp = vid.addMenu('画面比例')
+        vid = sub(m, '画面')
+        asp = sub(vid, '画面比例')
         for val, label in (('auto', '自动'), ('16:9', '16:9'), ('4:3', '4:3'),
                            ('2.35:1', '2.35:1'), ('1:1', '1:1')):
             add(asp, mark(self._aspect == val) + label, lambda v=val: self.set_aspect(v))
         add(vid, '旋转 90°（Ctrl+R）', self.rotate_video)
         vid.addSeparator()
-        vt = vid.addMenu('选择视频轨')
+        vt = sub(vid, '选择视频轨')
         for t in tracks:
             if not isinstance(t, dict) or t.get('type') != 'video':
                 continue
@@ -3424,7 +3663,7 @@ class PlayerWindow(QMainWindow):
         add(vid, '缩小画面', lambda: self.adjust_zoom(-0.1))
         add(vid, '重置缩放', self.reset_zoom)
         vid.addSeparator()
-        adj = vid.addMenu('画面调节')
+        adj = sub(vid, '画面调节')
         add(adj, '亮度 +', lambda: self.adjust_picture('brightness', 5))
         add(adj, '亮度 −', lambda: self.adjust_picture('brightness', -5))
         add(adj, '对比度 +', lambda: self.adjust_picture('contrast', 5))
@@ -3440,15 +3679,15 @@ class PlayerWindow(QMainWindow):
         add(vid, mark(self._hwdec_on) + '硬件解码', self.toggle_hwdec)
 
         # ---- 滤镜 ----
-        flt = m.addMenu('滤镜')
-        vf_menu = flt.addMenu('视频滤镜')
+        flt = sub(m, '滤镜')
+        vf_menu = sub(flt, '视频滤镜')
         for key, label, spec in VIDEO_FILTER_PRESETS:
             add(vf_menu, mark(self.filter_active('vf', key)) + label,
                 lambda k=key, sp=spec: self.toggle_named_filter('vf', k, sp))
         vf_menu.addSeparator()
         add(vf_menu, '添加自定义视频滤镜…', lambda: self.add_custom_filter('vf'))
         add(vf_menu, '清除全部视频滤镜', lambda: self.clear_filters('vf'))
-        af_menu = flt.addMenu('音频滤镜')
+        af_menu = sub(flt, '音频滤镜')
         for key, label, spec in AUDIO_FILTER_PRESETS:
             add(af_menu, mark(self.filter_active('af', key)) + label,
                 lambda k=key, sp=spec: self.toggle_named_filter('af', k, sp))
@@ -3459,7 +3698,7 @@ class PlayerWindow(QMainWindow):
         add(flt, '均衡器…', self.open_equalizer)
 
         # ---- 着色器 ----
-        shd = m.addMenu('着色器')
+        shd = sub(m, '着色器')
         for label, fname, _ in SHADER_PRESETS:
             spath = os.path.join(SHADER_DIR, fname)
             add(shd, mark(self.shader_active(spath)) + label,
@@ -3470,9 +3709,9 @@ class PlayerWindow(QMainWindow):
         add(shd, '打开着色器文件夹', self.open_shader_dir)
 
         # ---- 音频 ----
-        aud = m.addMenu('音频')
+        aud = sub(m, '音频')
         add(aud, '下一个音轨（A）', lambda: self._cmd('cycle', 'audio'))
-        at = aud.addMenu('选择音轨')
+        at = sub(aud, '选择音轨')
         for t in tracks:
             if not isinstance(t, dict) or t.get('type') != 'audio':
                 continue
@@ -3489,14 +3728,14 @@ class PlayerWindow(QMainWindow):
         add(aud, '音频延迟 −0.1 秒（Shift+X）', lambda: self._cmd('add', 'audio-delay', '-0.1'))
         add(aud, '重置音频延迟', self.reset_audio_delay)
         aud.addSeparator()
-        chs = aud.addMenu('声道')
+        chs = sub(aud, '声道')
         cur_ch = self._prop('audio-channels', 'auto-safe')
         for val, label in (('auto-safe', '自动'), ('stereo', '立体声'), ('mono', '单声道')):
             add(chs, mark(cur_ch == val) + label, lambda v=val: self.set_channels(v))
         aud.addSeparator()
         devs = self._prop('audio-device-list', []) or []
         cur_dev = self._prop('audio-device', 'auto')
-        dv = aud.addMenu('音频输出设备')
+        dv = sub(aud, '音频输出设备')
         if devs:
             for d in devs:
                 if not isinstance(d, dict):
@@ -3512,20 +3751,20 @@ class PlayerWindow(QMainWindow):
         add(aud, mark(self._eq_enabled) + '均衡器…', self.open_equalizer)
 
         # ---- 字幕 ----
-        subt = m.addMenu('字幕')
+        subt = sub(m, '字幕')
         subv = self._prop('sub-visibility', True)
         add(subt, mark(bool(subv)) + '显示字幕（V）',
             lambda: self._cmd('cycle', 'sub-visibility'))
         add(subt, '切换字幕轨（J）', lambda: self._cmd('cycle', 'sub'))
         add(subt, '关闭字幕', lambda: self._cmd('set_property', 'sid', 'no'))
-        st = subt.addMenu('选择字幕轨')
+        st = sub(subt, '选择字幕轨')
         for t in tracks:
             if not isinstance(t, dict) or t.get('type') != 'sub':
                 continue
             add(st, mark(bool(t.get('selected'))) + self._track_label(t),
                 lambda tid=t.get('id'): self._cmd('set_property', 'sid', str(tid)))
         add(st, '无字幕', lambda: self._cmd('set_property', 'sid', 'no'))
-        sec = subt.addMenu('第二字幕轨（双语）')
+        sec = sub(subt, '第二字幕轨（双语）')
         cur_sec = self._prop('secondary-sid', 'no')
         for t in tracks:
             if not isinstance(t, dict) or t.get('type') != 'sub':
@@ -3548,16 +3787,21 @@ class PlayerWindow(QMainWindow):
         add(subt, '重置字幕位置', self.reset_sub_pos)
 
         # ---- 截图 ----
-        shot = m.addMenu('截图')
+        shot = sub(m, '截图')
         add(shot, '截图（含字幕）（S）', self.screenshot)
         add(shot, '截图（纯画面）', self.screenshot_video_only)
         add(shot, '打开截图文件夹', self.open_screenshot_dir)
 
         # ---- 窗口 ----
-        win = m.addMenu('窗口')
+        win = sub(m, '窗口')
         add(win, '全屏 / 退出全屏（F）', self.toggle_fullscreen)
         add(win, mark(self._pinned) + '窗口置顶（Ctrl+T）', lambda: self.toggle_pin())
         add(win, mark(self.pl_panel.isVisible()) + '显示播放列表（Ctrl+P）', self.toggle_playlist)
+
+        # ---- 外观主题 ----
+        thm = sub(m, '外观主题')
+        for tkey, tlabel in FLUENT_THEME_CHOICES:
+            add(thm, mark(self._theme_key == tkey) + tlabel, lambda k=tkey: self.set_theme_choice(k))
 
         m.addSeparator()
         add(m, '媒体信息（I）', self.show_media_info)
@@ -3570,10 +3814,9 @@ class PlayerWindow(QMainWindow):
 
     def _popup_menu_above(self, m, anchor):
         """把菜单放在 anchor 上方并右对齐，夹在屏幕可用范围内，避免被裁掉。"""
-        m.ensurePolished()
-        hint = m.sizeHint()
-        w = max(hint.width(), 220)
-        h = hint.height()
+        m.adjustSize()
+        w = max(m.width(), 220)
+        h = m.height()
         ax = anchor.mapToGlobal(QPoint(0, 0))
         scr = QApplication.screenAt(ax) or QApplication.primaryScreen()
         g = scr.availableGeometry()
@@ -3666,8 +3909,6 @@ class PlayerWindow(QMainWindow):
             self.showNormal()
         else:
             self.showMaximized()
-        QTimer.singleShot(0, self._update_grips)
-        QTimer.singleShot(120, self._update_grips)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -3675,13 +3916,6 @@ class PlayerWindow(QMainWindow):
 
     def changeEvent(self, e):
         super().changeEvent(e)
-        if e.type() == QEvent.WindowStateChange and hasattr(self, 'btn_max'):
-            mx = self.isMaximized()
-            self.btn_max.set_icon('restore' if mx else 'maximize')
-            self.btn_max.setToolTip('还原' if mx else '最大化')
-            self._update_grips()
-            QTimer.singleShot(0, self._update_grips)
-            QTimer.singleShot(120, self._update_grips)
 
     # -------------------------- 拖放 / 窗口事件 --------------------------
     def dragEnterEvent(self, e):
@@ -3717,6 +3951,10 @@ class PlayerWindow(QMainWindow):
         except Exception:
             pass
         try:
+            self._native_fix_timer.stop()
+        except Exception:
+            pass
+        try:
             QApplication.instance().removeEventFilter(self)
         except Exception:
             pass
@@ -3748,8 +3986,16 @@ class PlayerWindow(QMainWindow):
 def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    try:
+        set_fluent_theme(FluentTheme.AUTO, save=False)
+        ic = make_app_icon()
+        app.setWindowIcon(ic)
+    except Exception:
+        ic = None
     files = [a for a in sys.argv[1:] if entry_ok(a)]
     win = PlayerWindow(files)
+    if ic is not None:
+        win.setWindowIcon(ic)
     win.show()
     sys.exit(app.exec())
 

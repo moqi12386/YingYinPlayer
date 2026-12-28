@@ -21,12 +21,11 @@ REMOVE_FILES = [
     'PySide6/Qt6QuickControls2.dll',
     'PySide6/Qt6VirtualKeyboard.dll',
     'PySide6/Qt6Pdf.dll',
+    # Qt6Svg/QtXml 保留：QFluentWidgets 的矢量图标需要
     'PySide6/Qt6Network.dll',
     'PySide6/QtNetwork.pyd',
     'PySide6/Qt6OpenGL.dll',
     'PySide6/Qt6OpenGLWidgets.dll',
-    'PySide6/Qt6Svg.dll',
-    'PySide6/QtSvg.pyd',
     'PySide6/plugins/platforms/qdirect2d.dll',
     'PySide6/plugins/platforms/qminimal.dll',
     'PySide6/plugins/platforms/qoffscreen.dll',

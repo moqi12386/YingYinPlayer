@@ -78,3 +78,25 @@
 ---
 
 本项目按“现状”提供，不附带任何明示或暗示担保。使用或分发本项目时请遵守 GPL-3.0-or-later 与上述第三方许可。
+
+## PySide6-Fluent-Widgets（QFluentWidgets）
+
+- **版本**：1.11.3
+- **用途**：Windows 11 Fluent Design 风格界面控件（FluentWindow 标题栏、RoundMenu 圆角菜单、Fluent Slider / PushButton / ToolButton 等）。
+- **许可**：**GPLv3**（非商业用途；本项目整体以 GPL-3.0-or-later 开源发布）
+- **源码**：<https://github.com/zhiyiYo/PyQt-Fluent-Widgets>
+- **许可证文本**：`licenses/PySide6-Fluent-Widgets-LICENSE.txt`
+
+## PySideSix-Frameless-Window
+
+- **版本**：0.8.2
+- **用途**：无边框窗口支持（标题栏拖动、窗口按钮、系统阴影/动画、窗口效果），为 QFluentWidgets 的依赖项。
+- **许可**：**LGPLv3**
+- **源码**：<https://github.com/zhiyiYo/PyQt-Frameless-Window>
+- **许可证文本**：`licenses/PySideSix-Frameless-Window-LICENSE.txt`
+
+## darkdetect
+
+- **用途**：QFluentWidgets 的主题自动检测依赖（Windows 注册表读取系统深浅色设置）。
+- **许可**：BSD-3-Clause
+- **源码**：<https://github.com/albertosottile/darkdetect>

@@ -46,6 +46,7 @@ if ($LASTEXITCODE -ne 0) { throw 'pip install failed' }
 Write-Host '[3/4] Building app with PyInstaller ...'
 python -m PyInstaller --noconfirm --clean --onedir --windowed --name YingYinPlayer `
     --icon 'assets\app.ico' `
+    --exclude-module numpy --exclude-module scipy --exclude-module PIL --exclude-module colorthief `
     --add-binary 'bin\mpv.exe;.' `
     --add-binary 'bin\vulkan-1.dll;.' `
     --distpath dist --workpath build --specpath . src\app_qt.py
